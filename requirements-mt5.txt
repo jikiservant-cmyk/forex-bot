@@ -1,0 +1,2 @@
+# Install separately on a supported 64-bit Windows Python environment.
+MetaTrader5>=5.0.45,<6; platform_system == "Windows"

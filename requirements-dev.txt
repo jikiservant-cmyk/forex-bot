@@ -1,0 +1,3 @@
+-r requirements.txt
+# Supplies an isolated local PostgreSQL binary for integration tests on supported platforms.
+pgserver==0.1.4

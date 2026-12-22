@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101313">
+  <title>PipLab — Trading Workspace</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div id="auth-screen" class="auth-screen" hidden>
+    <div class="auth-geometry" aria-hidden="true">
+      <span class="float-main f1">π</span><span class="float-main f2">∫</span><span class="float-main f3">{ }</span><span class="float-main f4">DNA</span><span class="float-main f5">∑</span><span class="float-main f6">∇</span><span class="float-main f7">&lt;/&gt;</span><span class="float-main f8">λ</span><span class="float-main f9">∞</span><span class="float-main f10">ATCG</span>
+      <span class="float-mini m1">π</span><span class="float-mini m2">∫</span><span class="float-mini m3">∑</span><span class="float-mini m4">∂</span><span class="float-mini m5">∞</span><span class="float-mini m6">∇</span><span class="float-mini m7">λ</span><span class="float-mini m8">Δ</span><span class="float-mini m9">{ }</span><span class="float-mini m10">&lt;/&gt;</span><span class="float-mini m11">01</span><span class="float-mini m12">fn</span>
+    </div>
+    <div class="auth-wash" aria-hidden="true"></div>
+    <div class="auth-card">
+      <div class="auth-header">
+        <svg class="nj-mark nj-mark--animated" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Na'jiki logo">
+          <g class="nj-float"><g transform="rotate(-20 50 48)"><ellipse cx="50" cy="48" rx="42" ry="15" fill="none" stroke="#a8dd35" stroke-width="2.6"/><ellipse class="nj-orbit-signal" cx="50" cy="48" rx="42" ry="15" fill="none" stroke="#e8ffa3" stroke-width="2.6" stroke-linecap="round"/></g><circle cx="50" cy="48" r="27" fill="#37aee6"/><circle cx="50" cy="48" r="27" fill="none" stroke="#1c86bd" stroke-width="1.4" opacity=".55"/><circle cx="17" cy="60" r="3.4" fill="#a8dd35"/><circle cx="84" cy="33" r="3.4" fill="#a8dd35"/><g class="nj-eyes"><circle cx="40" cy="49" r="10.5" fill="#fff"/><circle cx="60" cy="49" r="10.5" fill="#fff"/><circle cx="41.5" cy="50.5" r="5.6" fill="#0c2033"/><circle cx="61.5" cy="50.5" r="5.6" fill="#0c2033"/><circle cx="39.6" cy="47.5" r="2" fill="#fff"/><circle cx="59.6" cy="47.5" r="2" fill="#fff"/></g></g>
+        </svg>
+        <h1>PipLab</h1>
+        <p>Sign in to access your trading workspace</p>
+      </div>
+      <form id="auth-form" class="auth-form">
+        <div id="auth-message" class="auth-message" role="status" aria-live="polite" hidden></div>
+        <label for="auth-email">Email</label>
+        <input id="auth-email" type="email" name="email" placeholder="you@example.com" autocomplete="email" required maxlength="254">
+        <label for="auth-password">Password</label>
+        <div class="password-field"><input id="auth-password" type="password" name="password" placeholder="••••••••" autocomplete="current-password" required minlength="8" maxlength="128"><button type="button" id="toggle-password" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+        <button type="submit" class="auth-submit" id="auth-submit">Sign In</button>
+      </form>
+      <div class="auth-footer"><p>New to PipLab? <button type="button" id="auth-signup">Create an account</button></p><small>PIPLAB V0.1.0 <span>•</span> EXPERIMENTAL BROKER TOOLS</small></div>
+    </div>
+  </div>
+  <header class="app-nav">
+    <a class="app-brand" href="#overview"><span class="app-brand-icon"><svg class="nj-mark nj-mark--animated" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true">
+          <g class="nj-float"><g transform="rotate(-20 50 48)"><ellipse cx="50" cy="48" rx="42" ry="15" fill="none" stroke="#a8dd35" stroke-width="2.6"/><ellipse class="nj-orbit-signal" cx="50" cy="48" rx="42" ry="15" fill="none" stroke="#e8ffa3" stroke-width="2.6" stroke-linecap="round"/></g><circle cx="50" cy="48" r="27" fill="#37aee6"/><circle cx="50" cy="48" r="27" fill="none" stroke="#1c86bd" stroke-width="1.4" opacity=".55"/><circle cx="17" cy="60" r="3.4" fill="#a8dd35"/><circle cx="84" cy="33" r="3.4" fill="#a8dd35"/><g class="nj-eyes"><circle cx="40" cy="49" r="10.5" fill="#fff"/><circle cx="60" cy="49" r="10.5" fill="#fff"/><circle cx="41.5" cy="50.5" r="5.6" fill="#0c2033"/><circle cx="61.5" cy="50.5" r="5.6" fill="#0c2033"/><circle cx="39.6" cy="47.5" r="2" fill="#fff"/><circle cx="59.6" cy="47.5" r="2" fill="#fff"/></g></g>
+        </svg></span><span>PipLab <b>Trading</b></span></a>
+    <nav class="app-links" aria-label="Workspace">
+      <a data-view="overview" href="#overview">Dashboard</a><a data-view="journal" href="#journal">Journal</a><a data-view="history" href="#history">Real history</a><a data-view="risk" href="#risk">Risk controls</a><a data-view="brokers" href="#brokers">Brokers</a><a data-view="settings" href="#settings">Settings</a>
+    </nav>
+    <div class="app-nav-actions"><span class="nav-status"><span class="dot"></span> No dashboard data</span><button type="button" id="signout" class="button nav-signout" hidden>Sign out</button></div>
+  </header>
+  <div class="shell">
+    <div class="app-geometry" aria-hidden="true"><span class="float-main f1">π</span><span class="float-main f2">∫</span><span class="float-main f3">{ }</span><span class="float-main f4">DNA</span><span class="float-main f5">∑</span><span class="float-main f6">∇</span><span class="float-main f7">&lt;/&gt;</span><span class="float-main f8">λ</span><span class="float-main f9">∞</span><span class="float-main f10">ATCG</span></div>
+    <main>
+      <div class="notice" id="notice" role="status" hidden></div>
+      <section id="view-overview">
+        <div class="page-heading"><div><div class="eyebrow"><span></span> TRADING TERMINAL</div><h1>Trading <span>HQ</span></h1><p>No account or market data is loaded on this dashboard. Use the broker tools to request your own account data.</p></div><a class="button secondary" href="#risk"><span data-icon="sliders"></span> Risk controls</a></div>
+        <div class="metrics">
+          <article class="card metric"><div class="metric-label"><span>Account equity</span><span class="tile-icon" data-icon="wallet"></span></div><strong id="equity">—</strong><div class="metric-meta"><span class="jewel" id="equity-change">—</span> <span>No balance loaded</span></div></article>
+          <article class="card metric"><div class="metric-label"><span>Net P&amp;L</span><span class="tile-icon" data-icon="activity"></span></div><strong id="pnl">—</strong><div class="metric-meta">Includes unrealized P&amp;L</div></article>
+          <article class="card metric"><div class="metric-label"><span>Win rate</span><span class="tile-icon" data-icon="target"></span></div><strong id="winrate">—</strong><div class="metric-meta" id="trade-count">—</div></article>
+          <article class="card metric"><div class="metric-label"><span>Max drawdown</span><span class="tile-icon" data-icon="drawdown"></span></div><strong id="drawdown">—</strong><div class="metric-meta">Not available</div></article>
+        </div>
+        <div class="dashboard-grid">
+          <article class="card chart-card">
+            <div class="panel-heading"><div><h2>Performance</h2><p>No performance data loaded</p></div><div class="segmented" aria-label="Chart series"><button type="button" data-series="equity" aria-pressed="true" disabled>Equity</button><button type="button" data-series="price" aria-pressed="false" disabled>Price</button></div></div>
+            <div class="chart-legend"><span class="dot"></span><span id="legend">Account equity</span><strong id="chart-value">—</strong></div>
+            <div class="plot" id="chart" aria-label="No market data loaded" role="img"></div>
+            <div class="chart-foot"><span><span data-icon="clock"></span> Market data</span><span>No data loaded</span></div>
+          </article>
+          <article class="card replay-card">
+            <div class="panel-heading"><div><h2>Market data</h2><p>No feed connected to this dashboard</p></div><span class="status-pill" id="status"><span class="dot"></span> Loading</span></div>
+            <div class="instrument"><div class="symbol-icon" aria-hidden="true">—</div><div><strong>No instrument selected</strong><small>NO MARKET DATA</small></div><strong class="quote" id="quote">—</strong></div>
+            <div class="replay-progress"><div><span>Data availability</span><strong id="progress-label">—</strong></div><progress id="progress" value="0" max="100" aria-label="Data availability"></progress><small id="market-time">—</small></div>
+            <div class="replay-buttons"><button class="button primary" type="button" id="play" disabled><span data-icon="play"></span> <span id="play-label">Replay unavailable</span></button><button class="button secondary square" type="button" id="step" disabled aria-label="Advance one candle" title="Advance one candle"><span data-icon="step"></span></button><button class="button secondary square" type="button" id="reset" disabled aria-label="Reset replay" title="Reset replay"><span data-icon="reset"></span></button></div>
+            <div class="strategy"><span class="tile-icon" data-icon="wave"></span><div><strong>EMA trend follower</strong><small>8 / 21 EMA · one position max</small></div><span id="bias">—</span></div>
+          </article>
+        </div>
+        <article class="card trades-card"><div class="panel-heading"><div><h2>Recent trades</h2><p>No broker trades have been loaded here</p></div><a class="button secondary" href="#journal">View journal <span data-icon="arrow"></span></a></div><div id="recent-trades"></div></article>
+      </section>
+      <section id="view-journal" hidden>
+        <div class="page-heading"><div><div class="eyebrow"><span></span> TRADING TERMINAL</div><h1>Trade <span>Journal</span></h1><p>No trades have been loaded here. Use Real History to request your broker account history.</p></div><button type="button" id="export" class="button secondary" disabled><span data-icon="download"></span> Export unavailable</button></div>
+        <article class="card detail-panel"><div class="panel-heading"><div><h2>Open position</h2><p>Position data is not loaded here</p></div></div><div id="position" class="position">No position data loaded.</div></article>
+        <article class="card trades-card"><div class="panel-heading"><div><h2>Closed trades</h2><p id="journal-count">—</p></div><label class="plain-label">Side <select id="filter"><option value="all">All trades</option><option value="1">Long</option><option value="-1">Short</option></select></label></div><div id="journal-trades"></div></article>
+      </section>
+      <section id="view-history" hidden>
+        <div class="page-heading"><div><div class="eyebrow"><span></span> REAL DATA SOURCES</div><h1>Real <span>History</span></h1><p>Request market prices and account deals from your configured Exness account.</p></div></div>
+        <div class="history-grid">
+          <article class="card detail-panel" aria-labelledby="market-history-title">
+            <div class="panel-heading"><div><h2 id="market-history-title">Historical market prices</h2><p>Request recent Exness bid candles for the configured demo operator.</p></div><span class="status-pill">Experimental</span></div>
+            <form id="demo-candles-form">
+              <label>Instrument <input name="instrument" maxlength="11" required></label>
+              <label>Timeframe <select name="timeframe"><option>M1</option><option>M5</option><option selected>M15</option><option>M30</option><option>H1</option><option>H4</option><option>D1</option></select></label>
+              <button class="button secondary" type="submit">Load demo bid candles</button>
+            </form>
+            <p id="demo-candles-message" role="status" aria-live="polite">Requires the private demo connection. Up to 50 recent candles; the latest may be incomplete. Not used for replay or trading.</p>
+            <div class="table-wrap" id="demo-candles-data"></div>
+          </article>
+          <article class="card detail-panel" aria-labelledby="broker-history-title">
+            <div class="panel-heading"><div><h2 id="broker-history-title">Exness account history</h2><p>Past trades from your own connected Exness account.</p></div><span class="status-pill">Not connected</span></div>
+            <div class="history-empty" id="exness-history"><strong>Demo history has not been loaded.</strong><p>This private operator-only feature requires an Exness demo configuration. Only provider-returned activity appears here.</p></div>
+            <button class="button secondary" type="button" id="exness-history-load">Load recent demo activity</button>
+            <a class="button secondary" href="#brokers">View broker setup</a>
+            <p id="exness-history-message" role="status" aria-live="polite">Displays at most 25 records from a short recent window, not complete history. Entries can include deposits and fees.</p>
+          </article>
+        </div>
+        <article class="card detail-panel" aria-labelledby="exness-live-title">
+          <div class="panel-heading"><div><h2 id="exness-live-title">Exness real account · read only</h2><p>Experimental single-operator access. Uses a separately configured real account; it cannot trade.</p></div><span class="status-pill">Real account</span></div>
+          <div class="history-empty" id="exness-live-history"><strong>Real account activity has not been loaded.</strong><p>Requires a private real-account read-only configuration and verification. Only this configured real account appears here.</p></div>
+          <button class="button secondary" id="exness-live-check" type="button">Check real account</button>
+          <button class="button secondary" id="exness-live-history-load" type="button">Load recent real activity</button>
+          <p id="exness-live-message" role="status" aria-live="polite">Read-only test: at most 25 records from a short recent window. This is not complete history.</p>
+        </article>
+        <article class="card detail-panel" aria-labelledby="broker-pages-title">
+          <div class="panel-heading"><div><h2 id="broker-pages-title">Browse account deal history</h2><p>One page at a time from your saved or the configured operator's Exness account. Deposits and fees may appear alongside trade deals.</p></div><span class="status-pill">Experimental</span></div>
+          <form id="broker-history-form">
+            <label>Account <select name="environment"><option value="customer-demo">My saved demo</option><option value="customer-live">My saved real (read only)</option><option value="demo">Operator demo</option><option value="live">Operator real (read only)</option></select></label>
+            <label>From UTC <input name="start" type="datetime-local" step="1" required></label>
+            <label>To UTC <input name="end" type="datetime-local" step="1" required></label>
+            <button class="button secondary" type="submit">Load first page</button>
+            <button class="button secondary" type="button" id="broker-history-next" disabled>Next page</button>
+          </form>
+          <p id="broker-pages-message" role="status" aria-live="polite">Dates are UTC. Requests must fit Exness account history limits. Pages are not stored and may not cover all account history.</p>
+          <div id="broker-pages-data" class="table-wrap"></div>
+        </article>
+        <div class="settings-warning">Do not send API keys or private keys in chat. Real market data and account history require separate secure integrations and testing.</div>
+      </section>
+      <section id="view-risk" hidden>
+        <div class="page-heading"><div><div class="eyebrow"><span></span> TRADING TERMINAL</div><h1>Risk <span>Controls</span></h1><p>Paper replay controls are unavailable. Broker controls appear on the Brokers page.</p></div></div>
+        <div class="risk-grid">
+          <article class="card detail-panel"><div class="panel-heading"><div><h2>Trading limits</h2><p>No paper replay data is loaded; these controls are unavailable.</p></div><span class="tile-icon" data-icon="shield"></span></div>
+          <form id="risk-form"><label>Risk per trade (%) <input name="risk_pct" type="number" min="0.1" max="1" step="0.1" required></label><small>Percentage of account balance budgeted for the modeled stop and costs.</small><label>Daily loss limit (%) <input name="daily_limit" type="number" min="0.1" max="5" step="0.1" required></label><small>Halts at a candle close if equity breaches the limit relative to the start of the UTC day. Realized losses can exceed this threshold.</small><button class="button primary" id="save-risk" disabled>Save limits</button></form></article>
+          <article class="card detail-panel"><div class="panel-heading"><div><h2>Session guardrails</h2><p>No account data loaded</p></div></div><div class="guardrails"><div><span>Daily P&amp;L</span><strong id="daily-pnl">—</strong></div><div><span>Daily loss budget</span><strong id="daily-budget">—</strong></div><div><span>Max open positions</span><strong>—</strong></div><hr><h3>Emergency stop</h3><p>Unavailable here; manage broker exposure directly in Exness.</p><button type="button" class="button danger" id="kill" disabled><span data-icon="stop"></span> Stop unavailable</button></div></article>
+        </div>
+      </section>
+      <section id="view-brokers" hidden>
+        <div class="page-heading"><div><div class="eyebrow"><span></span> BROKER CONNECTIONS</div><h1>Connect a <span>broker</span></h1><p>Direct Exness API integration is in development.</p></div></div>
+        <article class="card detail-panel broker-panel">
+          <div class="panel-heading"><div><h2>Choose your broker</h2><p>Direct Exness API tools are experimental and require private server configuration.</p></div><span class="status-pill">Not connected</span></div>
+          <p><strong>Choose your path:</strong> connect an Exness demo account to practice, or a separate real account for the experimental manual real-money pathway below. Start with demo if you are testing. The two order journals and controls are separate.</p>
+          <div class="settings-warning"><strong>Customer connection preview:</strong> disabled unless an administrator configures the encrypted vault and HTTPS. Saving a connection does not enable trading, start a strategy, revoke keys, or manage existing orders. Do not send keys in chat. Do not use real credentials until deployment security and Exness compatibility are verified.</div>
+          <form id="customer-exness-form" autocomplete="off">
+            <label>Account environment <select name="environment"><option value="demo">Exness demo</option><option value="live">Exness real (manual trading separately gated)</option></select></label>
+            <label>Exness API gateway HTTPS origin <input name="gateway" type="url" maxlength="255" placeholder="https://api.exness.com" required></label>
+            <label>Exness account ID <input name="account_id" inputmode="numeric" pattern="[0-9]{1,20}" required></label>
+            <label>Exness API key ID <input name="api_key" type="password" maxlength="256" autocomplete="off" required></label>
+            <label>Ed25519 private key <textarea name="private_key" maxlength="4096" autocomplete="off" required></textarea></label>
+            <button class="button secondary" type="submit">Verify and save my Exness connection</button>
+          </form>
+          <button class="button secondary" type="button" id="customer-exness-list">View my saved connections</button>
+          <p id="customer-exness-message" role="status" aria-live="polite">Experimental encrypted storage is disabled by default. Demo and real order features require separate server enablement. Real orders can lose money and remain unverified.</p>
+          <div id="customer-exness-data"></div>
+          <h2>Demo strategy preview · no orders</h2>
+          <p>Compare EMA 8 and 21 using recent closed bid candles from your saved demo account. Preview is one-time; optional scheduled observations require a separately configured worker. Observations never trade and are not a trading recommendation. It does not place orders or predict returns.</p>
+          <form id="customer-strategy-preview-form">
+            <label>Instrument <input name="instrument" maxlength="11" required></label>
+            <label>Timeframe <select name="timeframe"><option>M5</option><option selected>M15</option><option>H1</option><option>H4</option></select></label>
+            <button class="button secondary" type="submit">Preview demo signal</button>
+            <button class="button secondary" type="button" id="strategy-draft-save">Save demo draft</button>
+            <button class="button secondary" type="button" id="strategy-draft-load">Load demo draft</button>
+            <button class="button secondary" type="button" id="strategy-draft-delete">Delete demo draft</button>
+            <button class="button secondary" type="button" id="observer-start">Start demo observations</button>
+            <button class="button secondary" type="button" id="observer-stop">Stop demo observations</button>
+            <button class="button secondary" type="button" id="observer-status">Observation status</button>
+          </form>
+          <p id="customer-strategy-preview-message" role="status" aria-live="polite">No preview loaded. Saved customer connection and demo market data are required.</p>
+          <h2>One-shot automated demo entry · experimental</h2>
+          <div class="settings-warning">If separately enabled by the server and a worker is running, arming authorizes at most one demo market-entry attempt on the next matching EMA crossover. Fixed volume is 0.01. A broker acknowledgement is not a fill. Stop may wait for an in-flight request and cannot cancel or close positions. Manage urgent exposure at Exness. Never use real credentials.</div>
+          <form id="demo-auto-form">
+            <label>Direction <select name="side"><option value="buy">Buy on bullish crossover</option><option value="sell">Sell on bearish crossover</option></select></label>
+            <label>Absolute stop-loss price <input name="stop_loss_price" inputmode="decimal" maxlength="21" required></label>
+            <label>Absolute take-profit price <input name="take_profit_price" inputmode="decimal" maxlength="21" required></label>
+            <label><input name="confirm_one_demo_order" type="checkbox" required> I authorize at most one automated DEMO order attempt using my saved demo strategy draft.</label>
+            <button class="button secondary" type="submit">Arm one demo attempt</button>
+            <button class="button secondary" type="button" id="demo-auto-stop">Stop demo automation</button>
+            <button class="button secondary" type="button" id="demo-auto-status">Check automation status</button>
+          </form>
+          <p id="demo-auto-message" role="status" aria-live="polite">Not loaded. Arming requires an enabled server and separately running worker.</p>
+          <div class="broker-options" role="group" aria-label="Choose a broker">
+            <button class="button secondary" type="button" data-broker="Exness" aria-pressed="false">Exness</button>
+            <button class="button secondary" type="button" data-broker="XM" aria-pressed="false">XM</button>
+            <button class="button secondary" type="button" data-broker="Other MT5 broker" aria-pressed="false">Other MT5 broker</button>
+          </div>
+          <div class="broker-details" role="status" aria-live="polite"><h2 id="broker-choice">Select a broker</h2><p id="broker-description">Select a broker. The optional customer connection preview is disabled by default.</p></div>
+          <div class="settings-warning">The dashboard has no market data loaded and does not control broker exposure. Do not send broker passwords or keys in chat. Demo and real trading are separately disabled by default. Real orders can lose money.</div>
+          <button class="button primary" type="button" id="exness-check" disabled aria-describedby="broker-disabled-reason">Check configured Exness demo</button>
+          <p id="broker-disabled-reason" role="status" aria-live="polite">Select Exness. This check is for the privately configured demo operator; it does not enable trading.</p>
+          <label>Demo trading account <select id="demo-account-choice"><option value="operator">Configured operator demo</option><option value="customer">My saved customer demo</option></select></label>
+          <div class="settings-warning">Demo account snapshot: shows broker-reported current exposure only. It cannot establish whether an earlier unknown order executed and closed.</div>
+          <button class="button secondary" type="button" id="exness-demo-snapshot">View demo positions and orders</button>
+          <p id="exness-demo-snapshot-message" role="status" aria-live="polite">No broker snapshot loaded.</p>
+          <div class="table-wrap" id="exness-demo-snapshot-data"></div>
+          <div class="settings-warning"><strong>Experimental demo trading only.</strong> Disabled unless privately configured by the server operator. Do not use for real money. The unavailable dashboard stop control does not control broker positions. If a result is unknown, PipLab blocks further requests including cancellation and close. Manage exposure directly in Exness and do not resubmit.</div>
+          <p>Demo entry limit: up to 10 PipLab entry requests per UTC day, including failed checks; cancellation and closing do not count. This does not cover activity outside PipLab or limit total financial loss.</p>
+          <h2>Demo entry pause</h2>
+          <p>This stops new PipLab demo entries after activation. It does not close positions, cancel orders, stop requests already in flight, or affect trades placed elsewhere. Manage urgent exposure directly in Exness.</p>
+          <button class="button secondary" type="button" id="demo-pause">Pause new demo entries</button>
+          <button class="button secondary" type="button" id="demo-resume">Resume demo entries</button>
+          <button class="button secondary" type="button" id="demo-pause-check">Check entry pause status</button>
+          <p id="demo-pause-message" role="status" aria-live="polite">Entry pause status not loaded.</p>
+          <h2>My customer demo entry caps</h2>
+          <p>These caps cover PipLab demo entries only—not outside trades, total exposure, losses, or orders already sent. Cancel and close requests are not entry attempts. They do not create a broker-side kill switch.</p>
+          <form id="demo-entry-limits-form">
+            <label>Maximum volume per PipLab entry (up to 0.10) <input name="max_volume" inputmode="decimal" maxlength="21" value="0.10" required></label>
+            <label>Maximum PipLab entry attempts per UTC day (1–10) <input name="daily_entry_limit" type="number" min="1" max="10" step="1" value="10" required></label>
+            <button class="button secondary" type="submit">Save my demo entry caps</button>
+            <button class="button secondary" type="button" id="demo-entry-limits-load">Load my demo entry caps</button>
+          </form>
+          <p id="demo-entry-limits-message" role="status" aria-live="polite">Caps apply only to your saved customer demo account.</p>
+          <h2>Demo market or pending order</h2>
+          <form id="demo-order-form">
+            <label>Instrument <input name="instrument" maxlength="11" required></label>
+            <label>Direction <select name="side"><option value="buy">Buy</option><option value="sell">Sell</option></select></label>
+            <label>Type <select name="order_type"><option value="market">Market</option><option value="limit">Limit</option><option value="stop">Stop</option></select></label>
+            <label>Volume (maximum 0.10) <input name="volume" inputmode="decimal" required></label>
+            <label>Pending entry price (limit/stop only) <input name="price" inputmode="decimal"></label>
+            <label>Stop-loss price <input name="stop_loss_price" inputmode="decimal" required></label>
+            <label>Take-profit price <input name="take_profit_price" inputmode="decimal" required></label>
+            <button class="button primary" type="submit">Submit demo request</button>
+          </form>
+          <h2>Cancel demo pending order or close position</h2>
+          <form id="demo-exit-form">
+            <label>Action <select name="kind"><option value="cancel">Cancel pending order</option><option value="close">Close position fully</option></select></label>
+            <label>Broker order or position ID <input name="target_id" inputmode="numeric" pattern="[0-9]{1,20}" required></label>
+            <button class="button secondary" type="submit">Submit demo action</button>
+          </form>
+          <button class="button secondary" type="button" id="demo-operations-load">Load demo operation history</button>
+          <p id="demo-order-message" role="status" aria-live="polite">Broker trading is experimental and disabled by default.</p>
+          <div id="demo-operations" class="table-wrap"></div>
+          <h2>Recover an unknown demo request</h2>
+          <p>Only use an operation ID obtained from Exness. PipLab checks that Exness reports the same request ID and operation type. A snapshot alone cannot prove an order never ran. Requests left reserved after a crash need administrator investigation.</p>
+          <form id="demo-recovery-form">
+            <label>PipLab request ID <input name="request_id" minlength="36" maxlength="36" required></label>
+            <label>Exness operation ID <input name="operation_id" inputmode="numeric" pattern="[0-9]{1,20}" required></label>
+            <button class="button secondary" type="submit">Verify broker operation</button>
+          </form>
+          <h2>My real Exness account · manual orders</h2>
+          <div class="settings-warning"><strong>Real money can be lost.</strong> This experimental pathway is off by default and has never been tested with a real Exness account. It is not production-ready. Entry pause, volume and request caps are not account-wide risk or loss limits. An unknown operation blocks all PipLab real mutations, including cancel and close; manage urgent exposure directly at Exness. Never enter broker keys in chat.</div>
+          <label>Confirm saved real account ID <input id="live-confirm-account" inputmode="numeric" pattern="[0-9]{1,20}" maxlength="20" placeholder="Type your real account ID" autocomplete="off"></label>
+          <button class="button danger" type="button" id="live-emergency-pause">Pause PipLab entries and check exposure</button>
+          <div class="settings-warning">Emergency actions below affect real money. They pause new PipLab entries and target one broker position or pending order, even when a normal operation is unresolved. Cancelling an order may remove protection or increase risk. An acknowledgement is not completion. If uncertain, act directly in Exness.</div>
+          <form id="live-emergency-form">
+            <label>Emergency action <select name="kind"><option value="close">Close one position fully</option><option value="cancel">Cancel one pending order</option></select></label>
+            <label>Exact broker position or order ID <input name="target_id" inputmode="numeric" pattern="[0-9]{1,20}" required></label>
+            <button class="button danger" type="submit">Submit real emergency action</button>
+          </form>
+          <button class="button secondary" type="button" id="live-emergency-history">View emergency actions</button>
+          <form id="live-emergency-recovery-form">
+            <label>Emergency request ID <input name="request_id" minlength="36" maxlength="36" required></label>
+            <label>Broker operation ID <input name="operation_id" inputmode="numeric" pattern="[0-9]{1,20}" required></label>
+            <button class="button secondary" type="submit">Verify emergency operation</button>
+          </form>
+          <button class="button secondary" type="button" id="live-pause">Pause new real entries</button>
+          <button class="button secondary" type="button" id="live-resume">Resume real entries</button>
+          <button class="button secondary" type="button" id="live-pause-check">Check real entry pause</button>
+          <button class="button secondary" type="button" id="live-snapshot">View real account snapshot</button>
+          <button class="button secondary" type="button" id="live-risk-monitor-status">Check risk-monitor observation</button>
+          <p>Real entries start paused. At most 0.01 volume and one PipLab entry attempt per UTC day are allowed; these are not financial-loss limits. Existing broker exposure blocks new entries at snapshot time only.</p>
+          <h3>One-shot real EMA automation · experimental</h3>
+          <div class="settings-warning">Arming authorizes one REAL 0.01-volume entry on a matching EMA crossover when a worker is running. It can lose money. Stop or pause may wait for an in-flight request and cannot close exposure. Snapshot-based risk checks are not account-wide loss protection. Manage emergencies at Exness.</div>
+          <form id="live-auto-form">
+            <label>Instrument <input name="instrument" maxlength="11" required></label>
+            <label>Timeframe <select name="timeframe"><option>M5</option><option>M15</option><option>H1</option><option>H4</option></select></label>
+            <label>Direction <select name="side"><option value="buy">Buy on bullish crossover</option><option value="sell">Sell on bearish crossover</option></select></label>
+            <label>Stop-loss price <input name="stop_loss_price" inputmode="decimal" maxlength="21" required></label>
+            <label>Take-profit price <input name="take_profit_price" inputmode="decimal" maxlength="21" required></label>
+            <button class="button danger" type="submit">Arm one real entry</button>
+          </form>
+          <button class="button secondary" type="button" id="live-auto-stop">Stop real automation</button>
+          <button class="button secondary" type="button" id="live-auto-status">Check real automation</button>
+          <p id="live-auto-message" role="status" aria-live="polite">Disabled by default. No real automation status loaded.</p>
+          <form id="live-order-form">
+            <label>Instrument <input name="instrument" maxlength="11" required></label>
+            <label>Direction <select name="side"><option value="buy">Buy</option><option value="sell">Sell</option></select></label>
+            <label>Type <select name="order_type"><option value="market">Market</option><option value="limit">Limit</option><option value="stop">Stop</option></select></label>
+            <label>Volume (maximum 0.01) <input name="volume" inputmode="decimal" required></label>
+            <label>Pending entry price <input name="price" inputmode="decimal"></label>
+            <label>Stop-loss price <input name="stop_loss_price" inputmode="decimal" required></label>
+            <label>Take-profit price <input name="take_profit_price" inputmode="decimal" required></label>
+            <button class="button secondary" type="submit">Submit REAL order request</button>
+          </form>
+          <form id="live-exit-form">
+            <label>Real account action <select name="kind"><option value="cancel">Cancel pending order</option><option value="close">Close position fully</option></select></label>
+            <label>Real broker order or position ID <input name="target_id" inputmode="numeric" pattern="[0-9]{1,20}" required></label>
+            <button class="button secondary" type="submit">Submit REAL exit request</button>
+          </form>
+          <button class="button secondary" type="button" id="live-operations-load">Load real operation history</button>
+          <form id="live-recovery-form">
+            <label>Real PipLab request ID <input name="request_id" minlength="36" maxlength="36" required></label>
+            <label>Exness operation ID <input name="operation_id" pattern="[0-9]{1,20}" inputmode="numeric" required></label>
+            <button class="button secondary" type="submit">Verify real operation</button>
+          </form>
+          <p id="live-order-message" role="status" aria-live="polite">Real trading is separately disabled by default.</p>
+          <div id="live-account-data" class="table-wrap"></div>
+        </article>
+      </section>
+      <section id="view-settings" hidden>
+        <div class="page-heading"><div><div class="eyebrow"><span></span> WORKSPACE PREFERENCES</div><h1>App <span>Settings</span></h1><p>Make your trading workspace feel like yours.</p></div></div>
+        <div class="settings-layout">
+          <article class="card detail-panel appearance-card"><div class="panel-heading"><div><h2>Appearance</h2><p>Choose how PipLab looks on this device.</p></div><span class="tile-icon" data-icon="sliders"></span></div>
+            <div class="theme-options" role="group" aria-label="Color theme"><button type="button" class="theme-option" data-theme-choice="dark" aria-pressed="false"><span class="theme-swatch swatch-dark"><span></span><i></i><i></i></span><strong>Dark</strong><small>Na’jiki classic</small></button><button type="button" class="theme-option" data-theme-choice="light" aria-pressed="false"><span class="theme-swatch swatch-light"><span></span><i></i><i></i></span><strong>Light</strong><small>Soft daylight</small></button></div>
+            <p class="settings-note">Your choice is saved in this browser and applies to the login screen too.</p>
+          </article>
+          <article class="card detail-panel about-card"><div class="panel-heading"><div><h2>About this workspace</h2><p>Built for careful experimentation.</p></div><span class="tile-icon" data-icon="shield"></span></div><div class="about-row"><span>Dashboard data</span><strong>Not loaded</strong></div><div class="settings-warning">Broker connections are managed on the Brokers page. No account balance or history is displayed here.</div></article>
+        </div>
+      </section>
+      <footer class="main-foot"><span>PipLab <b>·</b> Trading workspace</span><span>Broker features are experimental and require configuration.</span></footer>
+    </main>
+  </div>
+</body>
+</html>

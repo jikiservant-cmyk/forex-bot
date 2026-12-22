@@ -1,0 +1,8 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+psycopg[binary]>=3.2,<4
+httpx>=0.27,<1
+redis>=5.2,<7
+
+# Ed25519 request signing for optional Exness diagnostic.
+cryptography>=50,<52
