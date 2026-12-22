@@ -244,3 +244,9 @@ pair-appropriate costs, same gate): **0 of 56 evaluations passed**. The pullback
 at scale is zero (GBPJPY H1: 1,158 OOS trades, +0.02 pips, CI crosses zero) — the
 EURUSD-D1 pullback lead is now resolved as small-sample noise; gold is the *hardest*
 pair, not the easiest. Details: `backtest/reports/HUNT_multipair_2026-12-18.md`.
+
+### Phase 6 — Repo sweep round 2 (2026-12-18)
+Six more families with documented provenance (IBS, Turtle Soup, Williams volatility
+breakout, MACD cross, Ichimoku, SuperTrend): 24 evaluations, **0 passed**. The published
+IBS equity edge is *negative* on EURUSD at honest costs; trend families repeat the D1
+noise signature. Details: `backtest/reports/HUNT_repo_sweep2_2026-12-18.md`.

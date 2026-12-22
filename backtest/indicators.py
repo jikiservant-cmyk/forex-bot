@@ -197,3 +197,60 @@ class IndicatorFactory:
                 previous_close = candle.close
             self._atr[period] = values
         return self._atr[period]
+
+    def macd(self, fast=12, slow=26, signal=9):
+        """MACD line and signal line (Appel): EMA(fast)-EMA(slow), signal = EMA(signal) of the line."""
+        key = ('macd', fast, slow, signal)
+        if key in self._ema:
+            return self._ema[key]
+        if fast >= slow or signal < 2:
+            raise ValueError('MACD needs fast < slow and signal >= 2')
+        fast_line, slow_line = self.ema(fast), self.ema(slow)
+        n = len(self._candles)
+        macd_line = [fast_line[i] - slow_line[i] for i in range(n)]
+        signal_line = [0.0] * n
+        alpha = 2.0 / (signal + 1)
+        for i in range(n):
+            signal_line[i] = macd_line[i] if i == 0 else signal_line[i - 1] + alpha * (macd_line[i] - signal_line[i - 1])
+        self._ema[key] = (macd_line, signal_line)
+        return macd_line, signal_line
+
+    def supertrend(self, period=10, mult=3.0):
+        """SuperTrend direction (+1/-1) and active line value (published formula).
+
+        Bands = (High+Low)/2 +- mult * ATR(period) with the standard ratchet;
+        direction flips when close crosses the opposite band; the active band is
+        the trailing stop line. Uses the engine's rolling-mean ATR (platforms
+        typically use Wilder smoothing - flips differ negligibly).
+        """
+        key = ('supertrend', period, mult)
+        if key in self._ema:
+            return self._ema[key]
+        if period < 2 or mult <= 0:
+            raise ValueError('Supertrend needs period >= 2 and mult > 0')
+        atr = self.atr(period)
+        n = len(self._candles)
+        final_up = [0.0] * n
+        final_dn = [0.0] * n
+        direction = [1] * n
+        line = [0.0] * n
+        for i in range(n):
+            bar = self._candles[i]
+            hl2 = (bar.high + bar.low) / 2.0
+            basic_up = hl2 + mult * atr[i]
+            basic_dn = hl2 - mult * atr[i]
+            if i == 0:
+                final_up[i], final_dn[i] = basic_up, basic_dn
+            else:
+                prev_close = self._candles[i - 1].close
+                final_up[i] = basic_up if (basic_up < final_up[i - 1] or prev_close > final_up[i - 1]) else final_up[i - 1]
+                final_dn[i] = basic_dn if (basic_dn > final_dn[i - 1] or prev_close < final_dn[i - 1]) else final_dn[i - 1]
+            if bar.close > final_up[i]:
+                direction[i] = 1
+            elif bar.close < final_dn[i]:
+                direction[i] = -1
+            else:
+                direction[i] = direction[i - 1] if i else 1
+            line[i] = final_dn[i] if direction[i] == 1 else final_up[i]
+        self._ema[key] = (direction, line)
+        return direction, line

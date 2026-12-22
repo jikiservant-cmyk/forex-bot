@@ -136,12 +136,331 @@ def default_grid():
     return grid
 
 
+class IbsReversion(Strategy):
+    """Internal Bar Strength mean reversion.
+
+    Provenance: documented rule set of QuantifiedStrategies.com (IBS indicator
+    page + S&P 500 mean-reversion-with-IBS-and-RSI variant). IBS =
+    (Close-Low)/(High-Low); buy when IBS < threshold (0.2 classic, 0.1
+    aggressive), exit at the first close above the previous close (classic exit)
+    or after `time_stop` bars; optional SMA(trend_sma) filter (Loomi 200-day
+    variant). The published systems fill at the close of the signal bar; our
+    engine fills at the next open (the sources themselves flag this fill gap) -
+    a strict handicap, never an advantage. Optional rsi_confirm mirrors the
+    RSI(21)<45 documented variant.
+    """
+    name = 'ibs'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.entry_ibs = float(params.get('entry_ibs', 0.2))
+        self.trend_sma = int(params.get('trend_sma', 0))
+        self.rsi_period = int(params.get('rsi_period', 0))
+        self.rsi_max = float(params.get('rsi_max', 100.0))
+        self.time_stop = int(params.get('time_stop', 3))
+        if not 0 < self.entry_ibs < 0.5:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return max(self.trend_sma, self.rsi_period, 10) * 3 + 2
+
+    def decide(self, i, indicator, position):
+        if i < 0:
+            return None
+        candle = indicator.candle(i)
+        span = candle.high - candle.low
+        ibs = (candle.close - candle.low) / span if span > 0 else 0.5
+        if position is None:
+            long_ok = (ibs < self.entry_ibs
+                       and (self.trend_sma == 0 or candle.close > indicator.sma(self.trend_sma)[i])
+                       and (self.rsi_period == 0 or indicator.rsi(self.rsi_period)[i] < self.rsi_max))
+            short_ok = (ibs > 1.0 - self.entry_ibs
+                        and (self.trend_sma == 0 or candle.close < indicator.sma(self.trend_sma)[i]))
+            if long_ok:
+                return Decision('enter_long', candle.close - (candle.high - candle.low),
+                                candle.close + (candle.high - candle.low))
+            if short_ok:
+                return Decision('enter_short', candle.close + (candle.high - candle.low),
+                                candle.close - (candle.high - candle.low))
+            return None
+        if self.time_stop and i - position.entry_index >= self.time_stop:
+            return Decision('exit')
+        prev_close = indicator.close(i - 1)
+        if position.side == 'long' and candle.close > prev_close:
+            return Decision('exit')
+        if position.side == 'short' and candle.close < prev_close:
+            return Decision('exit')
+        return None
+
+
+class TurtleSoup(Strategy):
+    """Turtle Soup - fade failed breakouts (Street Smarts, Connors & Raschke 1995).
+
+    Provenance: published rules (buy form): price makes a new `lookback`-bar low;
+    the previous `lookback`-bar low must be at least `min_age` bars old (isolated
+    level, not a falling knife); enter when price reclaims the old low (the
+    documented close-reclaim variant), stop below the raid wick; edge is realized
+    within ~2-6 bars, hence the short `time_stop`. Short side mirrors. Our
+    engine's `rolling_low` does not track level age directly, so "at least
+    min_age bars old" is approximated by requiring the rolling extreme to have
+    been stable for `min_age` bars (documented deviation).
+    """
+    name = 'turtle_soup'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.lookback = int(params.get('lookback', 20))
+        self.min_age = int(params.get('min_age', 4))
+        self.sl_atr = float(params.get('sl_atr', 1.0))
+        self.rr = float(params.get('rr', 2.0))
+        self.time_stop = int(params.get('time_stop', 6))
+        if self.lookback < 2 or self.min_age < 1 or self.sl_atr <= 0 or self.rr <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return (self.lookback + self.min_age) * 3
+
+    def decide(self, i, indicator, position):
+        if i < self.lookback + self.min_age + 1:
+            return None
+        if position is None:
+            lows = indicator.rolling_low(self.lookback)
+            highs = indicator.rolling_high(self.lookback)
+            candle = indicator.candle(i)
+            atr = indicator.atr(14)[i]
+            if atr <= 0:
+                return None
+            old_low, old_high = lows[i - 1], highs[i - 1]
+            aged_low = lows[i - 1] == lows[i - 1 - self.min_age]
+            aged_high = highs[i - 1] == highs[i - 1 - self.min_age]
+            raid_low = candle.low < old_low and aged_low
+            raid_high = candle.high > old_high and aged_high
+            if raid_low and candle.close > old_low:    # reclaim of the old low
+                stop = candle.low - self.sl_atr * atr
+                return Decision('enter_long', stop, candle.close + self.rr * (candle.close - stop))
+            if raid_high and candle.close < old_high:
+                stop = candle.high + self.sl_atr * atr
+                return Decision('enter_short', stop, candle.close - self.rr * (stop - candle.close))
+            return None
+        if self.time_stop and i - position.entry_index >= self.time_stop:
+            return Decision('exit')
+        return None
+
+
+class VolatilityBreakout(Strategy):
+    """Larry Williams volatility breakout (Long-Term Secrets to Short-Term
+    Trading, 1999; trigger dated 1982).
+
+    Provenance: buy stop at today's open + k * yesterday's range (high-low),
+    mirrored for shorts; protective stop a fraction of the same range; short
+    holding (published versions exit at the next session open). Published k
+    values: 0.25 / 0.50 / 0.60. Our engine confirms at the bar close and enters
+    at the next open (documented deviation from intraday stop fills - strictly
+    later entries).
+    """
+    name = 'volatility_breakout'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.k = float(params.get('k', 0.5))
+        self.sl_frac = float(params.get('sl_frac', 0.5))
+        self.hold = int(params.get('hold', 1))
+        if not 0 < self.k < 2 or self.sl_frac <= 0 or self.hold < 1:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return 30
+
+    def decide(self, i, indicator, position):
+        if i < 2:
+            return None
+        if position is None:
+            prev = indicator.candle(i - 1)
+            candle = indicator.candle(i)
+            bar_range = prev.high - prev.low
+            if bar_range <= 0:
+                return None
+            trigger_long = candle.open + self.k * bar_range
+            trigger_short = candle.open - self.k * bar_range
+            if candle.close > trigger_long:
+                stop = candle.close - self.sl_frac * bar_range
+                return Decision('enter_long', stop, candle.close + self.sl_frac * bar_range)
+            if candle.close < trigger_short:
+                stop = candle.close + self.sl_frac * bar_range
+                return Decision('enter_short', stop, candle.close - self.sl_frac * bar_range)
+            return None
+        if i - position.entry_index >= self.hold:
+            return Decision('exit')
+        return None
+
+
+class MacdCross(Strategy):
+    """MACD line/signal cross (Appel) - the single most common strategy family
+    in the surveyed repos (freqtrade/freqtrade-strategies UniversalMACD,
+    keithorange/HUGE_FreqTrade_Strategy_Collection AwesomeMacd/ADXMomentum et al).
+
+    Provenance: standard MACD(12,26,9): enter long when the MACD line crosses
+    above the signal line (and close > EMA(trend) when the filter is set),
+    mirrored for shorts; exit on the opposite cross. The wide ATR stop is our
+    engine's standard crash-protector (the published versions exit only on the
+    opposite cross).
+    """
+    name = 'macd_cross'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.fast = int(params.get('fast', 12))
+        self.slow = int(params.get('slow', 26))
+        self.signal = int(params.get('signal', 9))
+        self.trend = int(params.get('trend', 0))
+        self.sl_atr = float(params.get('sl_atr', 3.0))
+        if self.fast >= self.slow or self.sl_atr <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return max(self.slow * 3, self.trend * 2, 30)
+
+    def decide(self, i, indicator, position):
+        if i < 2:
+            return None
+        macd_line, signal_line = indicator.macd(self.fast, self.slow, self.signal)
+        prev = macd_line[i - 1] - signal_line[i - 1]
+        current = macd_line[i] - signal_line[i]
+        crossed_up = prev <= 0 < current
+        crossed_down = prev >= 0 > current
+        if position is None:
+            atr = indicator.atr(14)[i]
+            if atr <= 0:
+                return None
+            close = indicator.close(i)
+            if crossed_up and (self.trend == 0 or close > indicator.ema(self.trend)[i]):
+                return Decision('enter_long', close - self.sl_atr * atr, close + self.sl_atr * 2 * atr)
+            if crossed_down and (self.trend == 0 or close < indicator.ema(self.trend)[i]):
+                return Decision('enter_short', close + self.sl_atr * atr, close - self.sl_atr * 2 * atr)
+            return None
+        if position.side == 'long' and crossed_down:
+            return Decision('exit')
+        if position.side == 'short' and crossed_up:
+            return Decision('exit')
+        return None
+
+
+class IchimokuCross(Strategy):
+    """Tenkan/Kijun cross with kumo filter - Hosoda Ichimoku standard rules
+    (tenkan 9, kijun 26, senkou B 52), one of the most ported systems in the
+    surveyed strategy collections (Ichimoku-based freqtrade strategies,
+    Alligator-style variants).
+
+    Provenance: standard rules - long when the tenkan-sen crosses above the
+    kijun-sen with price above the kumo (senkou A/B) when `kumo_filter` is on;
+    exit on the opposite cross or `time_stop`. Uses the engine's rolling
+    high/low windows; the forward-shifted senkou span is NOT applied (signals
+    use current-span values; documented deviation).
+    """
+    name = 'ichimoku_cross'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.tenkan = int(params.get('tenkan', 9))
+        self.kijun = int(params.get('kijun', 26))
+        self.senkou_b = int(params.get('senkou_b', 52))
+        self.kumo_filter = bool(params.get('kumo_filter', True))
+        self.time_stop = int(params.get('time_stop', 0))
+        if self.tenkan >= self.kijun or self.kijun >= self.senkou_b:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return self.senkou_b * 3
+
+    def _mid(self, indicator, period, i):
+        return (indicator.rolling_high(period)[i] + indicator.rolling_low(period)[i]) / 2.0
+
+    def decide(self, i, indicator, position):
+        if i < self.senkou_b + 1:
+            return None
+        tenkan_now = self._mid(indicator, self.tenkan, i)
+        kijun_now = self._mid(indicator, self.kijun, i)
+        tenkan_prev = self._mid(indicator, self.tenkan, i - 1)
+        kijun_prev = self._mid(indicator, self.kijun, i - 1)
+        crossed_up = tenkan_prev <= kijun_prev < tenkan_now
+        crossed_down = tenkan_prev >= kijun_prev > tenkan_now
+        if position is None:
+            close = indicator.close(i)
+            kumo_top = max(self._mid(indicator, self.tenkan, i), self._mid(indicator, self.kijun, i),
+                           self._mid(indicator, self.senkou_b, i)) if self.kumo_filter else float('-inf')
+            kumo_bottom = min(self._mid(indicator, self.tenkan, i), self._mid(indicator, self.kijun, i),
+                              self._mid(indicator, self.senkou_b, i)) if self.kumo_filter else float('inf')
+            if crossed_up and close > kumo_top:
+                kijun = kijun_now
+                return Decision('enter_long', min(kijun, close * 0.99), close + (close - kijun) * 2)
+            if crossed_down and close < kumo_bottom:
+                kijun = kijun_now
+                return Decision('enter_short', max(kijun, close * 1.01), close - (kijun - close) * 2)
+            return None
+        if self.time_stop and i - position.entry_index >= self.time_stop:
+            return Decision('exit')
+        if position.side == 'long' and crossed_down:
+            return Decision('exit')
+        if position.side == 'short' and crossed_up:
+            return Decision('exit')
+        return None
+
+
+class SuperTrendFlip(Strategy):
+    """SuperTrend flip system (published formula; standard defaults ATR 10,
+    multiplier 3 - Investopedia/TradingView; massively ported in the surveyed
+    collections: freqtrade/freqtrade-strategies Supertrend.py and dozens of
+    variants).
+
+    Provenance: enter long when close flips the SuperTrend line from red to
+    green (direction -1 -> +1), short on the mirror flip; exit on the opposite
+    flip; the SuperTrend line is the trailing stop. The engine requires a
+    take_profit on every entry, so an unreachable far target (100x ATR) is used
+    as a documented no-op.
+    """
+    name = 'supertrend_flip'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.period = int(params.get('period', 10))
+        self.mult = float(params.get('mult', 3.0))
+        if self.period < 2 or self.mult <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return self.period * 3 + 2
+
+    def decide(self, i, indicator, position):
+        if i < 2:
+            return None
+        direction, line = indicator.supertrend(self.period, self.mult)
+        flipped_up = direction[i - 1] == -1 and direction[i] == 1
+        flipped_down = direction[i - 1] == 1 and direction[i] == -1
+        if position is None:
+            close = indicator.close(i)
+            atr = indicator.atr(self.period)[i]
+            far = 100.0 * max(atr, 1e-9)
+            if flipped_up:
+                return Decision('enter_long', line[i], close + far)
+            if flipped_down:
+                return Decision('enter_short', line[i], close - far)
+            return None
+        if position.side == 'long' and flipped_down:
+            return Decision('exit')
+        if position.side == 'short' and flipped_up:
+            return Decision('exit')
+        return None
+
+
 def build_strategy(name, params):
     classes = {EmaCross.name: EmaCross, EmaCrossRegime.name: EmaCrossRegime,
                DonchianBreakout.name: DonchianBreakout, TrendPullback.name: TrendPullback,
                SqueezeBreakout.name: SqueezeBreakout, ConnorsRsi2.name: ConnorsRsi2,
                TimeSeriesMomentum.name: TimeSeriesMomentum, SessionBreakout.name: SessionBreakout,
-               AdxDonchian.name: AdxDonchian, BbRsiReversion.name: BbRsiReversion}
+               AdxDonchian.name: AdxDonchian, BbRsiReversion.name: BbRsiReversion,
+               IbsReversion.name: IbsReversion, TurtleSoup.name: TurtleSoup,
+               VolatilityBreakout.name: VolatilityBreakout, MacdCross.name: MacdCross,
+               IchimokuCross.name: IchimokuCross, SuperTrendFlip.name: SuperTrendFlip}
     if name not in classes:
         raise ValueError(f'Unknown strategy: {name}')
     return classes[name](**params)
@@ -647,5 +966,45 @@ def research_grid(family):
                              'rsi_entry': 30.0, 'rsi_exit': 50.0, 'adx_period': 14,
                              'adx_max': adx_max, 'trend_sma': 50, 'atr_period': 14,
                              'sl_atr': 3.0, 'rr': 5.0, 'time_stop': time_stop})
+        return grid
+    if family == IbsReversion.name:
+        grid = []
+        for entry_ibs in (0.1, 0.2):
+            for trend_sma in (0, 200):
+                grid.append({'family': family, 'entry_ibs': entry_ibs, 'trend_sma': trend_sma,
+                             'rsi_period': 0, 'rsi_max': 100.0, 'time_stop': 3})
+        return grid
+    if family == TurtleSoup.name:
+        grid = []
+        for rr in (1.5, 3.0):
+            for time_stop in (3, 6):
+                grid.append({'family': family, 'lookback': 20, 'min_age': 4,
+                             'sl_atr': 1.0, 'rr': rr, 'time_stop': time_stop})
+        return grid
+    if family == VolatilityBreakout.name:
+        grid = []
+        for k in (0.25, 0.5):
+            for hold in (1, 3):
+                grid.append({'family': family, 'k': k, 'sl_frac': 0.5, 'hold': hold})
+        return grid
+    if family == MacdCross.name:
+        grid = []
+        for trend in (0, 200):
+            for sl_atr in (2.0, 3.0):
+                grid.append({'family': family, 'fast': 12, 'slow': 26, 'signal': 9,
+                             'trend': trend, 'sl_atr': sl_atr})
+        return grid
+    if family == IchimokuCross.name:
+        grid = []
+        for kumo_filter in (True, False):
+            for time_stop in (0, 30):
+                grid.append({'family': family, 'tenkan': 9, 'kijun': 26, 'senkou_b': 52,
+                             'kumo_filter': kumo_filter, 'time_stop': time_stop})
+        return grid
+    if family == SuperTrendFlip.name:
+        grid = []
+        for period in (7, 10):
+            for mult in (2.0, 3.0):
+                grid.append({'family': family, 'period': period, 'mult': mult})
         return grid
     raise ValueError(f'Unknown research family: {family}')

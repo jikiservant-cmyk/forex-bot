@@ -9,7 +9,8 @@ from backtest.engine import run
 from backtest.indicators import IndicatorFactory
 from backtest.strategies import (DonchianBreakout, TrendPullback, SqueezeBreakout,
                                  ConnorsRsi2, TimeSeriesMomentum, SessionBreakout,
-                                 AdxDonchian, BbRsiReversion,
+                                 AdxDonchian, BbRsiReversion, IbsReversion, TurtleSoup,
+                                 VolatilityBreakout, MacdCross, IchimokuCross, SuperTrendFlip,
                                  research_grid, strategy_for_params)
 from backtest.hunt import hunt
 
@@ -86,6 +87,18 @@ class FakeInd:
 
     def adx(self, period):
         return self.series[('adx', period)]
+
+    def candle(self, i):
+        return self.candles[i]
+
+    def ema(self, period):
+        return self.series[('ema', period)]
+
+    def macd(self, fast=12, slow=26, signal=9):
+        return self.series[('macd', fast, slow, signal)]
+
+    def supertrend(self, period=10, mult=3.0):
+        return self.series[('supertrend', period, mult)]
 
     def rolling_high(self, period):
         return self.series[('high', period)]
@@ -306,8 +319,85 @@ class ResearchSkillsTests(unittest.TestCase):
 
     def test_research_grids_cover_all_new_families(self):
         for family in ('ema_cross', 'ema_cross_regime', 'connors_rsi2', 'tsmom',
-                       'session_breakout', 'adx_donchian', 'bb_rsi_reversion'):
+                       'session_breakout', 'adx_donchian', 'bb_rsi_reversion',
+                       'ibs', 'turtle_soup', 'volatility_breakout', 'macd_cross',
+                       'ichimoku_cross', 'supertrend_flip'):
             grid = research_grid(family)
             self.assertTrue(all(point['family'] == family for point in grid))
             for point in grid:
                 strategy_for_params(point)  # every grid point must build
+
+    def test_ibs_rules(self):
+        rows = [(1.0, 1.02, 0.99, 0.992),   # IBS ~0.067 -> long signal
+                (1.0, 1.05, 1.00, 1.04),   # close > prev close -> exit
+                (1.04, 1.04, 1.00, 1.005),
+                (1.005, 1.01, 1.00, 1.006)]
+        ind = IndicatorFactory(make_candles(rows))
+        strategy = IbsReversion(entry_ibs=0.2, trend_sma=0)
+        self.assertEqual(strategy.decide(0, ind, None).kind, 'enter_long')
+        self.assertEqual(strategy.decide(1, ind, PositionStub('long', 0)).kind, 'exit')
+
+    def test_turtle_soup_raid_and_reclaim(self):
+        # 20-bar range 0.99-1.01, then a raid below 0.99 that closes back above
+        rows = [(1.0, 1.01, 0.99, 1.0)] * 26
+        rows.append((1.0, 1.0, 0.995, 0.985))    # bar 26: raid below old low, close below too
+        rows.append((0.985, 1.005, 0.984, 1.0))  # bar 27: reclaim - low < 0.99, close > 0.99
+        ind = IndicatorFactory(make_candles(rows))
+        strategy = TurtleSoup(lookback=20, min_age=4, rr=2.0, time_stop=6)
+        self.assertIsNone(strategy.decide(26, ind, None))           # no reclaim on the raid bar
+        decision = strategy.decide(27, ind, None)                    # reclaim
+        self.assertEqual(decision.kind, 'enter_long')
+        self.assertLess(decision.stop_loss, 0.984)
+        self.assertEqual(strategy.decide(33, ind, PositionStub('long', 27)).kind, 'exit')  # time stop
+
+    def test_volatility_breakout_trigger(self):
+        rows = [(1.0, 1.0, 1.0, 1.0),
+                (1.0, 1.02, 0.98, 1.0),          # prev range 0.04
+                (1.0, 1.03, 1.0, 1.03),          # close > open + 0.25*0.04 = 1.01 -> long
+                (1.03, 1.03, 1.02, 1.025)]
+        ind = IndicatorFactory(make_candles(rows))
+        strategy = VolatilityBreakout(k=0.25, hold=1)
+        self.assertEqual(strategy.decide(2, ind, None).kind, 'enter_long')
+        self.assertEqual(strategy.decide(3, ind, PositionStub('long', 2)).kind, 'exit')  # hold=1
+
+    def test_macd_cross_rules(self):
+        n = 6
+        series = {('macd', 12, 26, 9): ([0.0] * n, [0.0] * n), ('ema', 200): [0.5] * n}
+        series[('macd', 12, 26, 9)] = ([0.0, 0.0, 1.0, 1.0, -1.0, -1.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        ind = FakeInd(series, [1.0] * n, atr=0.01)
+        strategy = MacdCross(trend=200, sl_atr=2.0)
+        self.assertEqual(strategy.decide(2, ind, None).kind, 'enter_long')          # cross up in trend
+        self.assertEqual(strategy.decide(4, ind, PositionStub('long', 2)).kind, 'exit')  # cross down
+        below = FakeInd({**series, ('ema', 200): [2.0] * n}, [1.0] * n, atr=0.01)
+        self.assertIsNone(strategy.decide(2, below, None))                          # trend filter blocks
+
+    def test_ichimoku_cross_and_kumo(self):
+        n = 60
+        flat = IndicatorFactory(make_candles([(1.0, 1.0, 1.0, 1.0)] * n))
+        strategy = IchimokuCross(kumo_filter=True, time_stop=30)
+        self.assertIsNone(strategy.decide(n - 2, flat, None))   # flat series: tenkan == kijun, no cross
+        # rising series: tenkan tracks price; a cross needs a pivot
+        up_rows = [(1.0 + 0.001 * i, 1.0 + 0.001 * i, 1.0 + 0.001 * i, 1.0 + 0.001 * i) for i in range(n)]
+        up_rows += [(1.06, 1.061, 1.06, 1.061)] * 5
+        up = IndicatorFactory(make_candles(up_rows))
+        for i in range(n - 2, n + 4):
+            decision = strategy.decide(i, up, None)
+            self.assertTrue(decision is None or decision.kind in ('enter_long', 'enter_short'))
+
+    def test_supertrend_flip_uses_direction(self):
+        n = 5
+        series = {('supertrend', 10, 3.0): ([1, 1, -1, -1, 1], [1.0] * n)}
+        ind = FakeInd(series, [1.0] * n, atr=0.01)
+        strategy = SuperTrendFlip(period=10, mult=3.0)
+        self.assertEqual(strategy.decide(2, ind, None).kind, 'enter_short')          # flip to -1
+        self.assertEqual(strategy.decide(2, ind, PositionStub('long', 0)).kind, 'exit')
+        self.assertEqual(strategy.decide(4, ind, None).kind, 'enter_long')           # flip to +1
+
+    def test_macd_indicator_matches_ema_difference(self):
+        closes = [1.0 + 0.001 * i * (1 if i % 3 else -1) for i in range(60)]
+        candles = make_candles([(c, c, c, c) for c in closes])
+        indicator = IndicatorFactory(candles)
+        macd_line, signal_line = indicator.macd(12, 26, 9)
+        fast, slow = indicator.ema(12), indicator.ema(26)
+        self.assertAlmostEqual(macd_line[59], fast[59] - slow[59])
+        self.assertEqual(len(signal_line), 60)

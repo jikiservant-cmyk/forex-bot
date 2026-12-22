@@ -61,6 +61,18 @@ hit the same walk-forward gate on the long data:
 Research-gate PASS: 0 of 8. **Grand total after phase 4: >155 evaluations. 0 passed.**
 Sealed 2025-H2 holdout remains unopened.
 
+### Phase 6 — Repo sweep round 2 (2026-12-18, full detail: HUNT_repo_sweep2_2026-12-18.md)
+
+Six more families ported with provenance (QuantifiedStrategies IBS; Street Smarts
+Turtle Soup; Williams volatility breakout; Appel MACD cross; Hosoda Ichimoku
+tenkan/kijun; published SuperTrend flip). 24 evaluations incl. a 4-pair confirmation
+round for every EURUSD-D1-positive: **0 passed**. Decisive: the published IBS equity
+edge is significantly negative on EURUSD (clean cross-market disconfirmation); the
+close-confirmed volatility-breakout is structurally not Williams' system (6% WR);
+trend families (macd/ichimoku/supertrend) reproduce the recurring D1 noise signature —
+positive on 58–124-trade D1 samples, zero/negative at H1 scale, scattered across pairs.
+Grand total >230 evaluations, 0 passed.
+
 ### Phase 5 — Multi-pair sweep ("easier pairs than EURUSD", 2026-12-18, full detail: HUNT_multipair_2026-12-18.md)
 
 Tested the folklore-easy pairs XAUUSD (gold), GBPJPY, AUDJPY, USDCAD (komo135

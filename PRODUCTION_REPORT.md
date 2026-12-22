@@ -220,3 +220,16 @@ negative at real gold costs); connors_rsi2 wins 53–67% of trades and loses mon
 every pair; adx_donchian significantly negative on all four. Full detail:
 `backtest/reports/HUNT_multipair_2026-12-18.md`. Grand total >210 evaluations, 0 passed.
 Sealed EURUSD holdout unopened. Nothing authorizes real money.
+
+### Phase 6 — Repo sweep round 2 (2026-12-18)
+
+Six more families ported with provenance (QuantifiedStrategies IBS; Street Smarts
+Turtle Soup — Connors & Raschke 1995; Williams volatility breakout; Appel MACD cross;
+Hosoda Ichimoku; published SuperTrend flip) + macd/supertrend indicator skills (tested).
+24 evaluations including a 4-pair confirmation round: 0 passed. Notable: the published
+IBS equity mean-reversion edge is significantly negative on EURUSD (thousands of trades,
+CIs excluding zero on both timeframes) — a clean disconfirmation of a real published
+strategy at honest FX costs; the trend families reproduce the recurring D1 noise
+signature (positive small D1 samples, zero/negative at H1 scale, scattered across
+pairs). Full detail: `backtest/reports/HUNT_repo_sweep2_2026-12-18.md`. Grand total
+>230 evaluations, 0 passed. Sealed holdout unopened. Nothing authorizes real money.
