@@ -111,7 +111,7 @@ def run(candles, strategy, costs, *, collect_from=None, collect_to=None):
         side = position.side
         fill = costs.sell_fill(level_mid) if side == 'long' else costs.buy_fill(level_mid)
         nights = max(0, (bar_time.date() - position.entry_time.date()).days)
-        swap = costs.swap(side, nights)
+        swap = costs.swap(side, nights, entry_time=position.entry_time)
         commission = costs.commission()
         if side == 'long':
             mids_pnl = costs.money(level_mid - position.entry_mid)

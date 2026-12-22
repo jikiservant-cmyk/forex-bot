@@ -250,3 +250,7 @@ Six more families with documented provenance (IBS, Turtle Soup, Williams volatil
 breakout, MACD cross, Ichimoku, SuperTrend): 24 evaluations, **0 passed**. The published
 IBS equity edge is *negative* on EURUSD at honest costs; trend families repeat the D1
 noise signature. Details: `backtest/reports/HUNT_repo_sweep2_2026-12-18.md`.
+
+### Tracker + carry module (2026-12-18)
+- **Signal tracker**: `python -m backtest.track_cli --csv data.csv --frozen backtest/configs/frozen_candidates.json` — frozen-params forward testing (JSONL signal logs), no tuning possible.
+- **Carry module**: BIS policy rates 2000-2025 + `CarryCostModel` — carry adds +0.42 pips/trade to D1 holds, ~nothing to H1; flips no verdicts. `backtest/reports/CARRY_and_TRACKER_2026-12-18.md`.

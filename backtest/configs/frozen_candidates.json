@@ -1,0 +1,62 @@
+{
+  "candidates": [
+    {
+      "candidate_id": "eurusd_d1_pullback_2026",
+      "costs": {
+        "commission_per_lot_round_turn": 7.0,
+        "slippage": 2e-05,
+        "spread": 2e-05
+      },
+      "expected": {
+        "expectancy_pips": 11.051,
+        "trades": 303,
+        "win_rate": 0.611
+      },
+      "family": "pullback",
+      "pair": "EURUSD",
+      "params": {
+        "atr_period": 14,
+        "family": "pullback",
+        "rr": 3.0,
+        "rsi_entry": 40.0,
+        "rsi_exit": 75.0,
+        "rsi_period": 7,
+        "sl_atr": 2.5,
+        "time_stop": 0,
+        "trend": 100
+      },
+      "provenance": "phase-3 frozen params (selected on 2000-2013 dev sample); expectation = full-history 2000-2023 run at frozen params",
+      "timeframe": "D1"
+    },
+    {
+      "candidate_id": "gbpjpy_h1_pullback_2026",
+      "costs": {
+        "commission_per_lot_round_turn": 1050.0,
+        "slippage": 0.002,
+        "spread": 0.01
+      },
+      "expected": {
+        "expectancy_pips": -0.058,
+        "trades": 2511,
+        "win_rate": 0.576
+      },
+      "family": "pullback",
+      "pair": "GBPJPY",
+      "params": {
+        "atr_period": 14,
+        "family": "pullback",
+        "rr": 3.0,
+        "rsi_entry": 40.0,
+        "rsi_exit": 75.0,
+        "rsi_period": 7,
+        "sl_atr": 2.5,
+        "time_stop": 0,
+        "trend": 100
+      },
+      "provenance": "params = modal walk-forward TRAIN-window selection on 2012-2022 (no test-window lookahead); expectation = full 2012-2022 run at frozen params. Forward tracking is the out-of-sample test.",
+      "timeframe": "H1"
+    }
+  ],
+  "frozen_on": "2026-12-18",
+  "note": "Frozen candidates for forward signal tracking. Parameters must never be re-tuned on tracked data; the tracker only records evidence. Expectations are in-sample full-history runs at frozen params (labels in provenance)."
+}

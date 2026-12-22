@@ -48,6 +48,6 @@ class CostModel:
     def commission(self):
         return self.commission_per_lot_round_turn * self.lots
 
-    def swap(self, side, nights):
+    def swap(self, side, nights, entry_time=None):
         per_night = self.swap_long_per_night if side == 'long' else self.swap_short_per_night
         return per_night * self.lots * max(0, nights)

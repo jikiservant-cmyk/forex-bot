@@ -233,3 +233,18 @@ strategy at honest FX costs; the trend families reproduce the recurring D1 noise
 signature (positive small D1 samples, zero/negative at H1 scale, scattered across
 pairs). Full detail: `backtest/reports/HUNT_repo_sweep2_2026-12-18.md`. Grand total
 >230 evaluations, 0 passed. Sealed holdout unopened. Nothing authorizes real money.
+
+### Tracker + carry module (2026-12-18)
+
+Built the two recommended instruments. (1) **Live signal tracker**
+(`backtest/tracker.py` + `track_cli.py`, committed frozen candidates in
+`backtest/configs/frozen_candidates.json`): frozen-params forward testing with
+JSONL signal logs — EURUSD-D1 and GBPJPY-H1 pullback candidates (the modal GBPJPY
+train-window selection converged to the exact EURUSD D1 parameter values), 7
+governance tests. (2) **Carry/swap module** (`backtest/carry.py` + BIS policy
+rates 2000-2025 in `backtest/datasets/`, credited to BIS): time-varying swap from
+policy-rate differentials, engine entry-time aware, 7 tests. Findings: carry adds
++0.42 pips/trade to D1-length holds (upper bound; real broker swap haircuts it)
+and ~nothing to H1 holds; carry flips no verdicts. EURUSD D1 pullback longs
++29.2p vs shorts −11.0p (flagged, not acted on). Full detail:
+`backtest/reports/CARRY_and_TRACKER_2026-12-18.md`. Sealed holdout unopened.
