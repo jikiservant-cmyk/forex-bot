@@ -200,3 +200,23 @@ class HuntTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ResampleCliTests(unittest.TestCase):
+    def test_streams_and_skips_corrupt_rows_with_count(self):
+        import sys
+        import tempfile
+        from pathlib import Path
+        from backtest.resample_cli import main as resample_main
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'm1.csv'
+            source.write_text(
+                '20240101 000000;1.1;1.2;1.0;1.15;0\n'
+                '20240101 000100;-.0001;1.2;1.0;1.15;0\n'   # corrupt price -> skipped
+                '20240101 000200;1.15;1.25;1.1;1.2;0\n')
+            out = Path(tmp) / 'h1.csv'
+            code = resample_main([sys.argv[0], str(out), 60, str(source)])
+            self.assertEqual(code, 0)
+            rows = out.read_text().strip().splitlines()
+            self.assertEqual(len(rows), 2)  # header + one aggregated candle
+            self.assertIn('1.25', rows[1])  # high carried through

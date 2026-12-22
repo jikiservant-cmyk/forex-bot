@@ -1,0 +1,49 @@
+# Strategy hunt — consolidated research summary (2026-12-18)
+
+**Simulation only. Not financial advice. No strategy passed the gate. Nothing here
+approves real-money use.** All runs used `backtest/` (seed 7), real third-party
+Dukascopy/HistData EURUSD exports (unverified against Exness), and assumed costs
+(raw: 0.2 pip spread + $7/lot RT; standard: 1.0 pip spread; slippage 0.2 pip/side).
+
+## Data
+- Dukascopy M15 2024-01..2025-12 (48,856 bars) — development period 2024-01..2025-06; sealed holdout 2025-07..2025-12 (never opened: nothing earned it)
+- HistData M1 2000..2023 → aggregated H1 (61,373 bars) and D1 (7,264 bars; 1 corrupt minute row dropped and counted)
+
+## Everything tested (nothing omitted)
+| # | Experiment | Candidates | Result |
+|---|---|---|---|
+| 1 | Walk-forward 2024-01..2025-06 (M15+H1): EMA 8/21 baseline + regime/chop variants | 16 grid points | FAIL — expectancy negative, CI below zero (see DEMO_eurusd_m15_walkforward.md) |
+| 2 | Hunt iteration 1 (M15+H1): Donchian breakout, RSI trend-pullback, squeeze breakout | 40 grid points | FAIL — all CIs below zero except pullback H1 (CI straddles zero) |
+| 3 | Hunt iteration 2 (H1, raw + standard costs): pullback, pullback_ext | 32 grid points | FAIL — best `pullback_ext H1` +0.15 expectancy, CI [-0.27,+0.53] (inconclusive) |
+| 4 | FROZEN `pullback_ext H1` params on untouched 2001-2023 H1 | 1 param set, 2,312 trades | **REFUTED** — expectancy -0.08, CI [-0.24,+0.09]; the iteration-2 near-miss was selection noise |
+| 5 | Family walk-forward on untouched 2014-2023 H1 (pullback, pullback_ext, donchian) | 24 grid points | FAIL — pullback_ext expectancy -0.01 on 1,160 OOS trades (CI centered on zero); donchian decisively negative |
+| 6 | Family walk-forward on D1 2014-2023 | 24 grid points | FAIL — pullback family positive point estimates (+1.8, +3.1) but 59-71 trades, CIs cross zero |
+| 7 | FROZEN D1 params on untouched 2001-2013 D1 | 2 param sets, 138/162 trades | FAIL — `pullback_ext D1` dev star refuted (-0.45); `pullback D1` +0.80, CI [-3.2,+4.9] |
+| 8 | Family walk-forward full 2000-2023 D1 (pullback, pullback_ext) | 16 grid points | FAIL — `pullback D1` +0.93, WR 58.9%, CI [-2.7,+4.7], MC P(loss) 0.32 |
+
+Total: **>150 grid/parameter evaluations** across 5 strategy families, 3 timeframes,
+2 instruments-or-less, 3 cost profiles, ~110,000 real candles of evaluation data.
+
+## What the evidence says
+1. **No demonstrated edge.** EMA cross, Donchian breakout and squeeze breakout are
+   refuted (negative with CIs below zero). The RSI trend-pullback family on H1 is
+   refuted (~3,800 pooled trades around zero).
+2. **The only open question**: the pullback family on **D1** has positive pooled point
+   estimates (~622 pooled trades, WR ~60%, MC P(loss) ~0.2-0.3) but no evaluation's CI
+   has cleared zero. At D1 trade rates (~15/yr) decisive evidence needs either decades
+   more data or years of live forward-testing. Honest status: **inconclusive, likely a
+   coin flip with positive-skew noise**.
+3. Selection noise is real: the "best" candidates repeatedly failed untouched-data
+   validation. This is why the gate and the sealed holdout exist.
+
+## If the user wants to continue (not a recommendation to trade)
+- Demo forward-track a frozen `pullback D1` candidate (params: trend 100, rsi 7/40/75,
+  atr 14, sl_atr 1.5, rr 3.0, no time stop) for 6-12 months and compare live vs backtest.
+- Gather longer/independent D1 data (pre-2000, other brokers) before any re-test.
+- Never fund this with real money on the strength of this document.
+
+## Standing caveats
+Cost assumptions are unverified; data is third-party; backtests cannot model requotes,
+latency, changing spreads, news gaps or execution quality; multiple-testing pressure
+across >150 evaluations inflates false positives; a future PASS still requires the
+sealed holdout and months of demo forward-testing.
