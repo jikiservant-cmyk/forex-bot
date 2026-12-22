@@ -139,7 +139,9 @@ def default_grid():
 def build_strategy(name, params):
     classes = {EmaCross.name: EmaCross, EmaCrossRegime.name: EmaCrossRegime,
                DonchianBreakout.name: DonchianBreakout, TrendPullback.name: TrendPullback,
-               SqueezeBreakout.name: SqueezeBreakout}
+               SqueezeBreakout.name: SqueezeBreakout, ConnorsRsi2.name: ConnorsRsi2,
+               TimeSeriesMomentum.name: TimeSeriesMomentum, SessionBreakout.name: SessionBreakout,
+               AdxDonchian.name: AdxDonchian, BbRsiReversion.name: BbRsiReversion}
     if name not in classes:
         raise ValueError(f'Unknown strategy: {name}')
     return classes[name](**params)
@@ -300,6 +302,262 @@ class SqueezeBreakout(Strategy):
         return None
 
 
+class ConnorsRsi2(Strategy):
+    """RSI(2) short-term mean reversion (Connors, "Short Term Trading Strategies
+    That Work"; the quantifiedstrategies RSI-2 ruleset replicated across GitHub):
+    in a long-term uptrend (close > SMA), buy extreme 2-period RSI dips and exit
+    when the fast RSI normalizes, price closes above the fast SMA, or a short
+    time stop expires. Connors uses no stop; this engine requires protective
+    levels, so an intentionally wide ATR backstop is used and rarely binds."""
+    name = 'connors_rsi2'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.rsi_period = int(params.get('rsi_period', 2))
+        self.trend_sma = int(params.get('trend_sma', 200))
+        self.exit_sma = int(params.get('exit_sma', 5))
+        self.entry_rsi = float(params.get('entry_rsi', 10.0))
+        self.exit_rsi = float(params.get('exit_rsi', 65.0))
+        self.sl_atr = float(params.get('sl_atr', 8.0))
+        self.rr = float(params.get('rr', 10.0))
+        self.time_stop = int(params.get('time_stop', 10))
+        if not 0 < self.entry_rsi < self.exit_rsi <= 100 or self.sl_atr <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return self.trend_sma * 3
+
+    def decide(self, i, indicator, position):
+        if i < 2:
+            return None
+        rsi = indicator.rsi(self.rsi_period)[i]
+        close = indicator.close(i)
+        atr = indicator.atr(14)[i]
+        trend = indicator.sma(self.trend_sma)[i]
+        fast_exit = indicator.sma(self.exit_sma)[i]
+        if position is not None:
+            if self.time_stop and i - position.entry_index >= self.time_stop:
+                return Decision('exit')
+            if position.side == 'long' and (rsi >= self.exit_rsi or close > fast_exit):
+                return Decision('exit')
+            if position.side == 'short' and (rsi <= 100.0 - self.exit_rsi or close < fast_exit):
+                return Decision('exit')
+            return None
+        if atr <= 0:
+            return None
+        if close > trend and rsi <= self.entry_rsi:
+            return Decision('enter_long', close - self.sl_atr * atr, close + self.sl_atr * self.rr * atr)
+        if close < trend and rsi >= 100.0 - self.entry_rsi:
+            return Decision('enter_short', close + self.sl_atr * atr, close - self.sl_atr * self.rr * atr)
+        return None
+
+
+class TimeSeriesMomentum(Strategy):
+    """Time-series momentum (Moskowitz, Ooi & Pedersen 2011; the academic spec
+    replicated in rkohli3/TSMOM): hold long when the trailing return is positive,
+    short when negative. This variant adds an optional dead-zone threshold, a
+    wide ATR backstop and a maximum holding period; sizing is fixed-lot, so the
+    paper's ex-ante volatility scaling is not reproduced."""
+    name = 'tsmom'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.lookback = int(params.get('lookback', 252))
+        self.threshold = float(params.get('threshold', 0.0))
+        self.exit_frac = float(params.get('exit_frac', 0.5))
+        self.sl_atr = float(params.get('sl_atr', 4.0))
+        self.rr = float(params.get('rr', 10.0))
+        self.time_stop = int(params.get('time_stop', 21))
+        if self.lookback < 2 or self.threshold < 0 or self.sl_atr <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return self.lookback * 3
+
+    def decide(self, i, indicator, position):
+        if i < self.lookback + 1:
+            return None
+        momentum = indicator.momentum(self.lookback)[i]
+        atr = indicator.atr(14)[i]
+        if position is not None:
+            if self.time_stop and i - position.entry_index >= self.time_stop:
+                return Decision('exit')
+            if position.side == 'long' and momentum <= 0:
+                return Decision('exit')
+            if position.side == 'short' and momentum >= 0:
+                return Decision('exit')
+            if abs(momentum) < self.threshold * self.exit_frac and self.threshold > 0:
+                return Decision('exit')
+            return None
+        if atr <= 0:
+            return None
+        if momentum > self.threshold:
+            return Decision('enter_long', indicator.close(i) - self.sl_atr * atr,
+                            indicator.close(i) + self.sl_atr * self.rr * atr)
+        if momentum < -self.threshold:
+            return Decision('enter_short', indicator.close(i) + self.sl_atr * atr,
+                            indicator.close(i) - self.sl_atr * self.rr * atr)
+        return None
+
+
+class SessionBreakout(Strategy):
+    """Asian-range breakout at the London open (documented retail archetype,
+    widely implemented on GitHub): trade the first breakout of the pre-London
+    session range, stop at the opposite range edge, fixed R:R target, exit at
+    the end of the trading day. One decision point per day."""
+    name = 'session_breakout'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.session_end = int(params.get('session_end', 7))   # UTC hour; range window [00:00, 07:00)
+        self.breakout_hour = int(params.get('breakout_hour', 7))
+        self.buffer_atr = float(params.get('buffer_atr', 0.0))
+        self.rr = float(params.get('rr', 2.0))
+        self.time_stop = int(params.get('time_stop', 13))
+        if not 0 <= self.session_end <= self.breakout_hour <= 23 or self.rr <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return 48
+
+    def decide(self, i, indicator, position):
+        if position is not None:
+            if self.time_stop and i - position.entry_index >= self.time_stop:
+                return Decision('exit')
+            return None
+        bar = indicator.candle(i)
+        if bar.time.hour != self.breakout_hour:
+            return None
+        previous = indicator.candle(i - 1)
+        if previous.time.hour == self.breakout_hour and previous.time.date() == bar.time.date():
+            return None  # only the first bar of the breakout hour decides
+        day = bar.time.date()
+        highs, lows = [], []
+        j = i - 1
+        while j >= 0:
+            candidate = indicator.candle(j)
+            if candidate.time.date() != day or candidate.time.hour >= self.session_end:
+                break
+            highs.append(candidate.high)
+            lows.append(candidate.low)
+            j -= 1
+        if len(highs) < 2:
+            return None  # no meaningful session range
+        range_high, range_low = max(highs), min(lows)
+        if range_high <= range_low:
+            return None
+        close = bar.close
+        atr = indicator.atr(14)[i]
+        buffer = self.buffer_atr * atr
+        if close > range_high + buffer:
+            stop = range_low
+            risk = close - stop
+            return Decision('enter_long', stop, close + self.rr * risk)
+        if close < range_low - buffer:
+            stop = range_high
+            risk = stop - close
+            return Decision('enter_short', stop, close - self.rr * risk)
+        return None
+
+
+class AdxDonchian(Strategy):
+    """Donchian breakout gated by Wilder-ADX trend strength (the
+    Abu-Ishak/systematic-regime-backtesting 'VolatilityBreakoutRegime' pattern:
+    20-bar channel breakout confirmed by ADX above a threshold). The ADX gate is
+    the only difference from the plain Donchian family tested earlier."""
+    name = 'adx_donchian'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.entry_n = int(params.get('entry_n', 20))
+        self.exit_n = int(params.get('exit_n', 10))
+        self.adx_period = int(params.get('adx_period', 14))
+        self.adx_min = float(params.get('adx_min', 25.0))
+        self.atr_period = int(params.get('atr_period', 14))
+        self.sl_atr = float(params.get('sl_atr', 2.0))
+        if self.entry_n < 2 or self.exit_n < 2 or self.sl_atr <= 0 or self.adx_min < 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return max(self.entry_n, self.adx_period * 2, self.atr_period) * 3
+
+    def decide(self, i, indicator, position):
+        if i <= self.entry_n + 1:
+            return None
+        if position is not None:
+            if indicator.close(i) < indicator.rolling_low(self.exit_n)[i - 1] and position.side == 'long':
+                return Decision('exit')
+            if indicator.close(i) > indicator.rolling_high(self.exit_n)[i - 1] and position.side == 'short':
+                return Decision('exit')
+            return None
+        close = indicator.close(i)
+        atr = indicator.atr(self.atr_period)[i]
+        adx = indicator.adx(self.adx_period)[i]
+        if atr <= 0 or adx < self.adx_min:
+            return None
+        if close > indicator.rolling_high(self.entry_n)[i - 1]:
+            return Decision('enter_long', close - self.sl_atr * atr, close + 2 * self.sl_atr * atr)
+        if close < indicator.rolling_low(self.entry_n)[i - 1]:
+            return Decision('enter_short', close + self.sl_atr * atr, close - 2 * self.sl_atr * atr)
+        return None
+
+
+class BbRsiReversion(Strategy):
+    """Bollinger-band exhaustion mean reversion (the freqtrade RSI-mean-reversion
+    lesson combined with the Abu-Ishak KalmanZ regime gate): buy closes below the
+    lower band with depressed RSI while ADX says the market is ranging (ADX below
+    a threshold) and price remains above the long SMA; exit when RSI normalizes
+    or price reclaims the band basis, with a time stop."""
+    name = 'bb_rsi_reversion'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.bb_period = int(params.get('bb_period', 20))
+        self.bb_mult = float(params.get('bb_mult', 2.0))
+        self.rsi_period = int(params.get('rsi_period', 7))
+        self.rsi_entry = float(params.get('rsi_entry', 30.0))
+        self.rsi_exit = float(params.get('rsi_exit', 50.0))
+        self.adx_period = int(params.get('adx_period', 14))
+        self.adx_max = float(params.get('adx_max', 25.0))
+        self.trend_sma = int(params.get('trend_sma', 50))
+        self.atr_period = int(params.get('atr_period', 14))
+        self.sl_atr = float(params.get('sl_atr', 3.0))
+        self.rr = float(params.get('rr', 5.0))
+        self.time_stop = int(params.get('time_stop', 20))
+        if not 0 < self.rsi_entry < self.rsi_exit <= 100 or self.sl_atr <= 0 or self.rr <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return max(self.bb_period, self.trend_sma, self.adx_period * 2) * 3
+
+    def decide(self, i, indicator, position):
+        if i < 2:
+            return None
+        close = indicator.close(i)
+        rsi = indicator.rsi(self.rsi_period)[i]
+        atr = indicator.atr(self.atr_period)[i]
+        basis = indicator.sma(self.bb_period)[i]
+        upper, lower = indicator.bollinger(self.bb_period, self.bb_mult)
+        if position is not None:
+            if self.time_stop and i - position.entry_index >= self.time_stop:
+                return Decision('exit')
+            if position.side == 'long' and (rsi >= self.rsi_exit or close > basis):
+                return Decision('exit')
+            if position.side == 'short' and (rsi <= 100.0 - self.rsi_exit or close < basis):
+                return Decision('exit')
+            return None
+        if atr <= 0:
+            return None
+        adx_ok = self.adx_max <= 0 or indicator.adx(self.adx_period)[i] < self.adx_max
+        trend = indicator.sma(self.trend_sma)[i] if self.trend_sma > 0 else float('-inf')
+        if adx_ok and close > trend and close < lower[i] and rsi <= self.rsi_entry:
+            return Decision('enter_long', close - self.sl_atr * atr, close + self.sl_atr * self.rr * atr)
+        upper_trend = indicator.sma(self.trend_sma)[i] if self.trend_sma > 0 else float('inf')
+        if adx_ok and close < upper_trend and close > upper[i] and rsi >= 100.0 - self.rsi_entry:
+            return Decision('enter_short', close + self.sl_atr * atr, close - self.sl_atr * self.rr * atr)
+        return None
+
+
 def research_grid(family):
     """Small grids for candidate hunting; every point is tried, none are hidden."""
     if family == DonchianBreakout.name:
@@ -336,5 +594,43 @@ def research_grid(family):
                 grid.append({'family': family, 'bb_period': 20, 'bb_mult': 2.0,
                              'kc_mult': 1.5, 'kc_atr': 10, 'atr_period': 14,
                              'sl_atr': sl_atr, 'rr': rr, 'time_stop': 40})
+        return grid
+    if family == ConnorsRsi2.name:
+        grid = []
+        for entry_rsi in (5.0, 10.0):
+            for exit_rsi in (65.0, 75.0):
+                grid.append({'family': family, 'rsi_period': 2, 'trend_sma': 200, 'exit_sma': 5,
+                             'entry_rsi': entry_rsi, 'exit_rsi': exit_rsi,
+                             'sl_atr': 8.0, 'rr': 10.0, 'time_stop': 10})
+        return grid
+    if family == TimeSeriesMomentum.name:
+        grid = []
+        for lookback in (60, 252):
+            for threshold in (0.0, 0.02):
+                grid.append({'family': family, 'lookback': lookback, 'threshold': threshold,
+                             'exit_frac': 0.5, 'sl_atr': 4.0, 'rr': 10.0, 'time_stop': 21})
+        return grid
+    if family == SessionBreakout.name:
+        grid = []
+        for rr in (1.5, 2.5):
+            for buffer_atr in (0.0, 0.25):
+                grid.append({'family': family, 'session_end': 7, 'breakout_hour': 7,
+                             'buffer_atr': buffer_atr, 'rr': rr, 'time_stop': 13})
+        return grid
+    if family == AdxDonchian.name:
+        grid = []
+        for adx_min in (20.0, 25.0):
+            for sl_atr in (2.0, 3.0):
+                grid.append({'family': family, 'entry_n': 20, 'exit_n': 10, 'adx_period': 14,
+                             'adx_min': adx_min, 'atr_period': 14, 'sl_atr': sl_atr})
+        return grid
+    if family == BbRsiReversion.name:
+        grid = []
+        for adx_max in (0.0, 25.0):
+            for time_stop in (20, 40):
+                grid.append({'family': family, 'bb_period': 20, 'bb_mult': 2.0, 'rsi_period': 7,
+                             'rsi_entry': 30.0, 'rsi_exit': 50.0, 'adx_period': 14,
+                             'adx_max': adx_max, 'trend_sma': 50, 'atr_period': 14,
+                             'sl_atr': 3.0, 'rr': 5.0, 'time_stop': time_stop})
         return grid
     raise ValueError(f'Unknown research family: {family}')

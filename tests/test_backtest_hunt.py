@@ -8,6 +8,8 @@ from backtest.costs import CostModel
 from backtest.engine import run
 from backtest.indicators import IndicatorFactory
 from backtest.strategies import (DonchianBreakout, TrendPullback, SqueezeBreakout,
+                                 ConnorsRsi2, TimeSeriesMomentum, SessionBreakout,
+                                 AdxDonchian, BbRsiReversion,
                                  research_grid, strategy_for_params)
 from backtest.hunt import hunt
 
@@ -78,6 +80,12 @@ class FakeInd:
 
     def rsi(self, period):
         return self.series[('rsi', period)]
+
+    def momentum(self, period):
+        return self.series[('mom', period)]
+
+    def adx(self, period):
+        return self.series[('adx', period)]
 
     def rolling_high(self, period):
         return self.series[('high', period)]
@@ -220,3 +228,85 @@ class ResampleCliTests(unittest.TestCase):
             rows = out.read_text().strip().splitlines()
             self.assertEqual(len(rows), 2)  # header + one aggregated candle
             self.assertIn('1.25', rows[1])  # high carried through
+
+
+class ResearchSkillsTests(unittest.TestCase):
+    def test_adx_rises_in_a_trend_and_stays_low_when_flat(self):
+        rising = [1.0 + 0.002 * i for i in range(80)]
+        trend_candles = make_candles([(p, p + 0.001, p - 0.001, p) for p in rising])
+        trend_adx = IndicatorFactory(trend_candles).adx(14)
+        self.assertGreater(trend_adx[-1], 25)
+        flat_candles = make_candles([(1.0, 1.001, 0.999, 1.0)] * 80)
+        flat_adx = IndicatorFactory(flat_candles).adx(14)
+        self.assertLess(flat_adx[-1], trend_adx[-1])
+
+    def test_momentum_lookback(self):
+        closes = [1.0, 1.1, 1.2, 1.32]
+        candles = make_candles([(p, p, p, p) for p in closes])
+        momentum = IndicatorFactory(candles).momentum(2)
+        self.assertAlmostEqual(momentum[3], 0.2)
+        self.assertEqual(momentum[0], 0.0)
+
+    def test_connors_rsi2_rules(self):
+        closes = [1.0] * 5
+        series = {('rsi', 2): [50, 50, 5, 80, 80], ('sma', 200): [0.5] * 5, ('sma', 5): [1.5] * 5}
+        ind = FakeInd(series, closes)
+        strategy = ConnorsRsi2(trend_sma=200, exit_sma=5, entry_rsi=10.0, exit_rsi=65.0)
+        decision = strategy.decide(2, ind, None)   # deep RSI dip in uptrend
+        self.assertEqual(decision.kind, 'enter_long')
+        self.assertEqual(strategy.decide(3, ind, PositionStub('long', 0)).kind, 'exit')  # RSI recovered
+        below = FakeInd({**series, ('sma', 200): [2.0] * 5}, closes)
+        self.assertIsNone(strategy.decide(2, below, None))  # downtrend blocks long
+
+    def test_tsmom_sign_and_threshold(self):
+        closes = [1.0] * 6
+        series_up = {('mom', 2): [0, 0, 0.05, 0.05, 0.05, 0.05]}
+        series_flat = {('mom', 2): [0, 0, 0.005, 0.005, 0.005, 0.005]}
+        up = FakeInd(series_up, closes)
+        flat = FakeInd(series_flat, closes)
+        strategy = TimeSeriesMomentum(lookback=2, threshold=0.02, exit_frac=0.5)
+        self.assertEqual(strategy.decide(3, up, None).kind, 'enter_long')
+        self.assertIsNone(strategy.decide(3, flat, None))            # inside dead zone
+        self.assertEqual(strategy.decide(3, up, PositionStub('short', 0)).kind, 'exit')  # sign flipped
+
+    def test_session_breakout_fires_once_per_day(self):
+        base = datetime(2024, 1, 2, 0, 0, tzinfo=timezone.utc)
+        rows = []
+        for hour in range(8):
+            rows.append((base + timedelta(hours=hour), 1.0, 1.01, 0.99, 1.0))   # Asian range 0.99-1.01
+        rows.append((base + timedelta(hours=8), 1.0, 1.01, 0.99, 1.0))
+        candles = [Candle(t, o, h, l, c) for t, o, h, l, c in rows]
+        indicator = IndicatorFactory(candles)
+        strategy = SessionBreakout(session_end=7, breakout_hour=7, buffer_atr=0.0, rr=2.0, time_stop=13)
+        decision = strategy.decide(7, indicator, None)   # 07:00 bar, close 1.0 == range middle -> no break
+        self.assertIsNone(decision)
+        breakout = [Candle(t, o, h, l, c) for t, o, h, l, c in rows]
+        breakout[7] = Candle(base + timedelta(hours=7), 1.0, 1.05, 0.99, 1.04)  # closes above range
+        decision = strategy.decide(7, IndicatorFactory(breakout), None)
+        self.assertEqual(decision.kind, 'enter_long')
+        self.assertAlmostEqual(decision.stop_loss, 0.99)
+        second = strategy.decide(8, IndicatorFactory(breakout), None)  # 08:00 bar: not the decision hour
+        self.assertIsNone(second)
+
+    def test_bb_rsi_reversion_gates(self):
+        closes = [1.0] * 4
+        series = {('bb', 20, 2.0): ([1.2] * 4, [0.95] * 4), ('sma', 20): [1.1] * 4,
+                  ('sma', 50): [0.5] * 4, ('rsi', 7): [50, 50, 25, 25]}
+        low_close = [1.0, 1.0, 0.9, 0.9]
+        ranging = FakeInd(series, low_close, atr=0.01)
+        ranging.series[('adx', 14)] = [10.0] * 4
+        strategy = BbRsiReversion(adx_max=25.0, trend_sma=50, rsi_entry=30.0, rsi_exit=50.0)
+        self.assertEqual(strategy.decide(3, ranging, None).kind, 'enter_long')  # below band, RSI low, range regime
+        trending = FakeInd(series, low_close, atr=0.01)
+        trending.series[('adx', 14)] = [40.0] * 4
+        self.assertIsNone(strategy.decide(3, trending, None))                  # ADX gate blocks
+        under_trend = FakeInd({**series, ('sma', 50): [2.0] * 4}, low_close, atr=0.01)
+        under_trend.series[('adx', 14)] = [10.0] * 4
+        self.assertIsNone(strategy.decide(3, under_trend, None))               # trend gate blocks
+
+    def test_research_grids_cover_all_new_families(self):
+        for family in ('connors_rsi2', 'tsmom', 'session_breakout', 'adx_donchian', 'bb_rsi_reversion'):
+            grid = research_grid(family)
+            self.assertTrue(all(point['family'] == family for point in grid))
+            for point in grid:
+                strategy_for_params(point)  # every grid point must build

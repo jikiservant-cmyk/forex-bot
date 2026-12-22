@@ -228,3 +228,12 @@ Migration `016_tenant_scoped_operation_ids.sql` re-keys `bot.demo_order_intents`
 Strategy research runs through `python -m backtest.hunt` with research hygiene: candidates are developed on a research period only, a sealed holdout runs exactly once for any research-passing candidate, and every grid point tried is reported (`backtest/reports/HUNT_*.md`). The first two iterations (72 grid points: Donchian breakout, RSI trend-pullback, squeeze breakout on M15/H1, two cost profiles) found no candidate passing the gate; the closest (`pullback_ext H1`) had positive point expectancy but an inconclusive confidence interval. No strategy in this repository has demonstrated profit after costs; none is approved for real-money use.
 
 The long-history hunt (2000-2025 real EURUSD data, >150 evaluations, frozen-candidate re-tests on untouched periods) found **no strategy that passed the gate** - see `backtest/reports/HUNT_summary_2026-12-18.md` for the complete research log. The RSI trend-pullback family on D1 remains an honestly inconclusive question (positive point estimates, confidence intervals crossing zero); it is not a trading recommendation and the only defensible path to resolve it is months of demo forward-testing.
+
+### Phase 4 — GitHub strategy sweep (2026-12-18)
+Five more families ported from real public repos (rule provenance in the report): Connors
+RSI-2 dip-buy, Moskowitz time-series momentum, Asian-session breakout, ADX-gated Donchian
+breakout, BB+RSI range reversion. All 8 evaluations FAIL the same gate on 2000–2023 D1 /
+2014–2023 H1 data — including a D1 lead refuted at higher frequency (3,237-trade H1 CI
+excluding zero on the negative side) and an independent reproduction of a published
+strategy's own cost-fragility. Details: `backtest/reports/HUNT_repo_strategies_2026-12-18.md`
+and `backtest/reports/HUNT_summary_2026-12-18.md`.

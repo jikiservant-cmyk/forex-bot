@@ -194,3 +194,16 @@ Ran a two-iteration candidate hunt through the same strict gate, with research h
 
 ### Long-history strategy hunt (2000-2025 real data): no strategy passed
 Extended the hunt with 2000-2023 HistData EURUSD M1 (aggregated to H1/D1; 1 corrupt row dropped and counted) and a strict frozen-candidate protocol: every promising parameter set was re-tested unchanged on untouched periods before anything else was believed. Results across >150 evaluations, 5 strategy families, 3 timeframes and 3 cost profiles: EMA cross, Donchian breakout and squeeze breakout are refuted; the RSI trend-pullback family is refuted on H1 (~3,800 pooled out-of-sample trades around zero) and its development-period stars repeatedly failed untouched-data validation (e.g. `pullback_ext H1` went from +0.15 expectancy to -0.08 on 2,312 unseen trades). The only open question is the pullback family on D1: positive pooled point estimates (~622 pooled trades, ~60% win rate) but no confidence interval has cleared zero - honestly inconclusive and most likely selection noise. The sealed 2025-H2 holdout never opened because nothing earned it. Full log: `backtest/reports/HUNT_summary_2026-12-18.md`. No strategy in this repository has demonstrated profit after costs; none is approved for real money; the only defensible next step for the D1 question is 6-12 months of demo forward-testing of a frozen candidate, not capital.
+
+### Phase 4 — GitHub strategy sweep (2026-12-18)
+
+Mined real public repos (Abu-Ishak/systematic-regime-backtesting, rkohli3/TSMOM + Moskowitz
+2011 spec, ConnorsRSI-2 and Asian-session-breakout documented rule sets) and ported five
+families with provenance: connors_rsi2, tsmom, session_breakout, adx_donchian (Donchian +
+ADX regime gate), bb_rsi_reversion. New engine skills: Wilder ADX, momentum. All 8 family ×
+timeframe evaluations FAIL the same gate — connors_rsi2's D1 lead (385 trades, 68% WR, +0.54)
+is refuted at H1 frequency (3,237 trades, −0.08, CI excluding zero), the exact disconfirmation
+pattern of the D1 pullback lead; adx_donchian reproduces the source's own finding that costs
+kill its edge (CI [−0.73,−0.24]). Full detail: `backtest/reports/HUNT_repo_strategies_2026-12-18.md`,
+consolidated: `backtest/reports/HUNT_summary_2026-12-18.md`. Grand total: >155 evaluations,
+0 passed. Sealed holdout unopened. Nothing here authorizes trading real money.

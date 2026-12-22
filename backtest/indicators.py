@@ -15,6 +15,72 @@ class IndicatorFactory:
     def close(self, i):
         return self._closes[i]
 
+    def candle(self, i):
+        return self._candles[i]
+
+    def momentum(self, period):
+        """Trailing return close[i]/close[i-period] - 1; None-equivalent 0 before history."""
+        if type(period) is not int or period < 1:
+            raise ValueError('Invalid momentum period')
+        key = ('mom', period)
+        if key not in self._ema:
+            values = []
+            for i in range(len(self._closes)):
+                if i < period:
+                    values.append(0.0)
+                else:
+                    base = self._closes[i - period]
+                    values.append((self._closes[i] / base - 1.0) if base > 0 else 0.0)
+            self._ema[key] = values
+        return self._ema[key]
+
+    def adx(self, period):
+        """Wilder ADX (trend strength, 0-100). Seeding uses running means for the
+        first `period` bars; values are meaningful from ~2*period onward."""
+        if type(period) is not int or period < 1:
+            raise ValueError('Invalid ADX period')
+        key = ('adx', period)
+        if key not in self._ema:
+            true_ranges, plus_dm, minus_dm = [], [], []
+            for i, candle in enumerate(self._candles):
+                if i == 0:
+                    true_ranges.append(candle.high - candle.low)
+                    plus_dm.append(0.0)
+                    minus_dm.append(0.0)
+                    continue
+                previous = self._candles[i - 1]
+                up = candle.high - previous.high
+                down = previous.low - candle.low
+                plus_dm.append(up if up > down and up > 0 else 0.0)
+                minus_dm.append(down if down > up and down > 0 else 0.0)
+                true_ranges.append(max(candle.high - candle.low, abs(candle.high - previous.close),
+                                       abs(candle.low - previous.close)))
+            smoothed_tr = smoothed_plus = smoothed_minus = 0.0
+            dx_values, adx_values = [], []
+            for i in range(len(self._candles)):
+                if i < period:
+                    smoothed_tr += true_ranges[i]
+                    smoothed_plus += plus_dm[i]
+                    smoothed_minus += minus_dm[i]
+                    dx_values.append(50.0)
+                    adx_values.append(50.0)
+                    continue
+                if i == period:
+                    smoothed_tr = max(smoothed_tr, 1e-12)
+                smoothed_tr = smoothed_tr - smoothed_tr / period + true_ranges[i]
+                smoothed_plus = smoothed_plus - smoothed_plus / period + plus_dm[i]
+                smoothed_minus = smoothed_minus - smoothed_minus / period + minus_dm[i]
+                di_plus = 100.0 * smoothed_plus / max(smoothed_tr, 1e-12)
+                di_minus = 100.0 * smoothed_minus / max(smoothed_tr, 1e-12)
+                denominator = di_plus + di_minus
+                dx = 100.0 * abs(di_plus - di_minus) / denominator if denominator > 0 else 0.0
+                dx_values.append(dx)
+                previous_adx = adx_values[-1]
+                count = min(i, period)
+                adx_values.append((previous_adx * (count - 1) + dx) / count)
+            self._ema[key] = adx_values
+        return self._ema[key]
+
     def sma(self, period):
         if type(period) is not int or period < 1:
             raise ValueError('Invalid SMA period')

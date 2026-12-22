@@ -32,9 +32,34 @@ Total: **>150 grid/parameter evaluations** across 5 strategy families, 3 timefra
    estimates (~622 pooled trades, WR ~60%, MC P(loss) ~0.2-0.3) but no evaluation's CI
    has cleared zero. At D1 trade rates (~15/yr) decisive evidence needs either decades
    more data or years of live forward-testing. Honest status: **inconclusive, likely a
-   coin flip with positive-skew noise**.
+   coin flip with positive-skew noise**. Phase 4 produced a twin lead (connors_rsi2 D1,
+   +0.54/385 trades) that was **refuted at higher frequency** (H1, 3,237 trades, −0.08,
+   CI excluding zero on the negative side) — the same disconfirmation pattern, which
+   strongly suggests the D1 pullback lead is the same small-sample artifact.
 3. Selection noise is real: the "best" candidates repeatedly failed untouched-data
    validation. This is why the gate and the sealed holdout exist.
+
+## Phase 4 — GitHub strategy sweep (2026-12-18, full detail: HUNT_repo_strategies_2026-12-18.md)
+
+Five new families ported with provenance from real public repos (Abu-Ishak
+systematic-regime-backtesting, rkohli3/TSMOM + Moskowitz 2011 spec, ConnorsRSI-2 and
+Asian-session-breakout documented rule sets; quantgalore cross-sectional momentum
+rejected as unportable), plus new engine skills (Wilder ADX, momentum). Every family
+hit the same walk-forward gate on the long data:
+
+| Family | TF | OOS trades | WR | Exp | CI (B=2000) | Verdict |
+|---|---|---|---|---|---|---|
+| connors_rsi2 | D1 | 385 | 68% | +0.54 | [−1.12,+1.99] | FAIL (CI crosses 0) |
+| connors_rsi2 | H1 | 3,237 | 61% | −0.08 | [−0.15,−0.02] | FAIL (significantly negative) |
+| tsmom | D1 | 187 | 47% | +0.22 | [−4.17,+4.55] | FAIL (CI crosses 0) |
+| tsmom | H1 | 1,199 | 40% | −0.15 | [−0.36,+0.06] | FAIL (negative) |
+| session_breakout | H1 | 261 | 47% | +0.10 | [−0.40,+0.60] | FAIL (CI crosses 0) |
+| adx_donchian | H1 | 782 | 36% | −0.49 | [−0.73,−0.24] | FAIL (reproduces source's own cost finding) |
+| bb_rsi_reversion | H1 | 53 | 49% | −0.45 | [−1.14,+0.23] | FAIL (negative) |
+| bb_rsi_reversion | D1 | 2 | — | — | — | FAIL (min trades) |
+
+Research-gate PASS: 0 of 8. **Grand total after phase 4: >155 evaluations. 0 passed.**
+Sealed 2025-H2 holdout remains unopened.
 
 ## If the user wants to continue (not a recommendation to trade)
 - Demo forward-track a frozen `pullback D1` candidate (params: trend 100, rsi 7/40/75,
