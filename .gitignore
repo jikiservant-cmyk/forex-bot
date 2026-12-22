@@ -7,3 +7,5 @@ __pycache__/
 
 .mt5-venv/
 *.rdb
+backtest/data/
+backtest/reports/*.json

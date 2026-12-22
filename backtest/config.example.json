@@ -1,0 +1,30 @@
+{
+  "instrument": "EURUSD",
+  "timeframe": "M15",
+  "grid": "default",
+  "seed": 42,
+  "initial_capital": 10000.0,
+  "costs": {
+    "spread": 0.00008,
+    "slippage": 0.00002,
+    "commission_per_lot_round_turn": 7.0,
+    "swap_long_per_night": -0.5,
+    "swap_short_per_night": -0.5,
+    "contract_size": 100000,
+    "lots": 0.01,
+    "digits": 5
+  },
+  "walk_forward": {
+    "n_splits": 4,
+    "min_train_trades": 8,
+    "min_oos_trades": 30
+  },
+  "bootstrap": { "resamples": 2000, "alpha": 0.05 },
+  "monte_carlo": { "runs": 2000 },
+  "exness": {
+    "gateway": "https://gateway.exness.com",
+    "account_id": "REPLACE_WITH_ACCOUNT_ID",
+    "api_key": "REPLACE_WITH_API_KEY_ID",
+    "private_key": "REPLACE_WITH_ED25519_PRIVATE_KEY_PEM"
+  }
+}
