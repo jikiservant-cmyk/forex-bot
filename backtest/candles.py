@@ -118,3 +118,31 @@ def load_csv(path):
     meta = {'rows': len(candles), 'start': candles[0].time.isoformat(), 'end': candles[-1].time.isoformat(),
             'interval_seconds': step, 'gap_bars': gaps, 'delimiter': delimiter}
     return candles, meta
+
+
+def resample(candles, minutes):
+    """Aggregate candles into `minutes` buckets (UTC-aligned). Open is the first
+    open, high/low the extremes, close the last close of each bucket."""
+    if type(minutes) is not int or minutes < 1:
+        raise DataError('Invalid resample interval')
+    if not candles:
+        raise DataError('No candles to resample')
+    span_seconds = minutes * 60
+    buckets = {}
+    for candle in candles:
+        key = int(candle.time.timestamp()) // span_seconds
+        if key not in buckets:
+            buckets[key] = [candle.time, candle.open, candle.high, candle.low, candle.close]
+        else:
+            bucket = buckets[key]
+            bucket[2] = max(bucket[2], candle.high)
+            bucket[3] = min(bucket[3], candle.low)
+            bucket[4] = candle.close
+    output = []
+    for key in sorted(buckets):
+        bucket = buckets[key]
+        time = datetime.fromtimestamp(key * span_seconds, tz=timezone.utc)
+        if bucket[2] < max(bucket[1], bucket[4]) or bucket[3] > min(bucket[1], bucket[4]) or bucket[2] < bucket[3]:
+            raise DataError('Inconsistent OHLC while resampling')
+        output.append(Candle(time, bucket[1], bucket[2], bucket[3], bucket[4]))
+    return output

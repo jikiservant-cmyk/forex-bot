@@ -15,6 +15,91 @@ class IndicatorFactory:
     def close(self, i):
         return self._closes[i]
 
+    def sma(self, period):
+        if type(period) is not int or period < 1:
+            raise ValueError('Invalid SMA period')
+        key = ('sma', period)
+        if key not in self._ema:
+            values = []
+            window = []
+            total = 0.0
+            for close in self._closes:
+                window.append(close)
+                total += close
+                if len(window) > period:
+                    total -= window.pop(0)
+                values.append(total / len(window))
+            self._ema[key] = values
+        return self._ema[key]
+
+    def rsi(self, period):
+        """Simple (SMA-smoothed) RSI in [0, 100]; seeded flat at 50."""
+        if type(period) is not int or period < 1:
+            raise ValueError('Invalid RSI period')
+        key = ('rsi', period)
+        if key not in self._ema:
+            gains, losses, values = [], [], []
+            for index, close in enumerate(self._closes):
+                if index == 0:
+                    values.append(50.0)
+                    continue
+                change = close - self._closes[index - 1]
+                gains.append(max(0.0, change))
+                losses.append(max(0.0, -change))
+                gains = gains[-period:]
+                losses = losses[-period:]
+                average_loss = sum(losses) / len(losses)
+                average_gain = sum(gains) / len(gains)
+                if average_loss == 0:
+                    values.append(100.0 if average_gain > 0 else 50.0)
+                else:
+                    values.append(100.0 - 100.0 / (1.0 + average_gain / average_loss))
+            self._ema[key] = values
+        return self._ema[key]
+
+    def rolling_high(self, period):
+        """Inclusive rolling maximum of highs; element i covers bars [i-period+1, i]."""
+        key = ('high', period)
+        if key not in self._atr:
+            values = []
+            window = []
+            for candle in self._candles:
+                window.append(candle.high)
+                if len(window) > period:
+                    window.pop(0)
+                values.append(max(window))
+            self._atr[key] = values
+        return self._atr[key]
+
+    def rolling_low(self, period):
+        key = ('low', period)
+        if key not in self._atr:
+            values = []
+            window = []
+            for candle in self._candles:
+                window.append(candle.low)
+                if len(window) > period:
+                    window.pop(0)
+                values.append(min(window))
+            self._atr[key] = values
+        return self._atr[key]
+
+    def bollinger(self, period=20, mult=2.0):
+        """SMA basis +/- mult * population standard deviation of closes."""
+        key = ('bb', period, mult)
+        if key not in self._ema:
+            basis = self.sma(period)
+            upper, lower = [], []
+            for i in range(len(self._closes)):
+                window = self._closes[max(0, i - period + 1):i + 1]
+                average = basis[i]
+                variance = sum((value - average) ** 2 for value in window) / len(window)
+                deviation = variance ** 0.5
+                upper.append(average + mult * deviation)
+                lower.append(average - mult * deviation)
+            self._ema[key] = (upper, lower)
+        return self._ema[key]
+
     def ema(self, period):
         if type(period) is not int or period < 1:
             raise ValueError('Invalid EMA period')

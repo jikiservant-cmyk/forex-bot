@@ -42,6 +42,7 @@ class Trade:
     exit_reason: str = ''
     pnl: float = 0.0
     costs: dict = field(default_factory=dict)
+    entry_index: int = -1
 
     @property
     def r_multiple(self):
@@ -126,6 +127,7 @@ def run(candles, strategy, costs, *, collect_from=None, collect_to=None):
                       exit_fill=fill, exit_reason=reason, pnl=round(pnl, 10),
                       costs={'spread_and_slippage': round(spread_cost, 10),
                              'commission': commission, 'swap': swap},
+                      entry_index=position.entry_index,
                       _lots=costs.lots, _contract=costs.contract_size)
         trades.append(trade)
         position = None
@@ -145,7 +147,7 @@ def run(candles, strategy, costs, *, collect_from=None, collect_to=None):
                     continue  # entry no longer valid at the fill price; skip
                 position = Trade(side=side, entry_time=bar.time, entry_mid=bar.open,
                                  entry_fill=fill, stop_loss=pending.stop_loss,
-                                 take_profit=pending.take_profit,
+                                 take_profit=pending.take_profit, entry_index=b,
                                  _lots=costs.lots, _contract=costs.contract_size)
             pending = None
         # 2. Protective exits run intrabar on this bar, including the entry bar.
