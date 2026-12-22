@@ -452,6 +452,318 @@ class SuperTrendFlip(Strategy):
         return None
 
 
+# ---------------------------------------------------------------------------
+# Shared helpers for the smart-money / desk-rule ports below.
+# ---------------------------------------------------------------------------
+from datetime import timedelta, timezone as _tz, datetime as _dt
+
+
+def _ny_offset_minutes(dt):
+    """New York local offset from UTC for a UTC datetime (EST -300 / EDT -240).
+
+    US DST rules since 2007: 2nd Sunday of March 02:00 local -> 1st Sunday of
+    November 02:00 local. Self-contained (no tz database dependency).
+    """
+    y = dt.year
+    mar = _dt(y, 3, 1, tzinfo=_tz.utc)
+    start = mar + timedelta(days=(6 - mar.weekday()) % 7 + 7, hours=7)   # 2am EST = 07:00 UTC
+    nov = _dt(y, 11, 1, tzinfo=_tz.utc)
+    end = nov + timedelta(days=(6 - nov.weekday()) % 7, hours=6)         # 2am EDT = 06:00 UTC
+    return -240 if start <= dt < end else -300
+
+
+def _ny_local(dt):
+    """Naive New York local time for a UTC datetime."""
+    return dt.replace(tzinfo=None) + timedelta(minutes=_ny_offset_minutes(dt))
+
+
+def _ny_minutes(dt):
+    local = _ny_local(dt)
+    return local.hour * 60 + local.minute, local.date()
+
+
+def _confirmed_swings(candles, length):
+    """Causally confirmed fractal swings.
+
+    Swing high at s: high[s] is the strict first maximum of the window
+    [s-length, s+length]; it is CONFIRMED at s+length (nothing before that can
+    know it). Returns (highs, lows) as lists of (confirm_index, value).
+    """
+    highs, lows = [], []
+    n = len(candles)
+    for s in range(length, n - length):
+        window = [candles[k].high for k in range(s - length, s + length + 1)]
+        if candles[s].high == max(window) and window.index(candles[s].high) == length:
+            highs.append((s + length, candles[s].high))
+        window = [candles[k].low for k in range(s - length, s + length + 1)]
+        if candles[s].low == min(window) and window.index(candles[s].low) == length:
+            lows.append((s + length, candles[s].low))
+    return highs, lows
+
+
+class EmaTrendCross(Strategy):
+    """EMA Trend Cross — the desk's "fast EMA crosses the slow one: follow the
+    trend" strategy, ported from its settings panel.
+
+    Provenance: the platform's documented rules. Enter long when the fast EMA
+    crosses above the slow EMA (short mirrored), filtered by an optional trend
+    EMA (longs only above, shorts only below; 0 = off). Exits on the opposite
+    cross ("its own rules"); a take-profit percentage is optional (0 = none).
+    Stop loss is a PERCENT from the decision-bar close (the panel's 0.05-40%);
+    the engine fills at the next open and cancels entries that gap beyond the
+    stop — a documented deviation from stopping at the fill price. The panel's
+    "AI double-check" and "News check" are advice-only overlays and are not
+    part of the trading rules.
+    """
+    name = 'ema_trend_cross'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.fast = int(params.get('fast', 12))
+        self.slow = int(params.get('slow', 26))
+        self.trend_ema = int(params.get('trend_ema', 0))
+        self.stop_pct = float(params.get('stop_pct', 1.0))
+        self.take_profit_pct = float(params.get('take_profit_pct', 0.0))
+        self.trade = params.get('trade', 'both')
+        if self.fast >= self.slow or self.stop_pct <= 0 or self.take_profit_pct < 0:
+            raise ValueError('Invalid strategy parameters')
+        if self.trade not in ('both', 'long', 'short'):
+            raise ValueError('Invalid trade direction')
+
+    def warmup(self):
+        return max(self.slow, self.trend_ema) * 3
+
+    def decide(self, i, indicator, position):
+        if i < 1:
+            return None
+        fast, slow = indicator.ema(self.fast), indicator.ema(self.slow)
+        previous = fast[i - 1] - slow[i - 1]
+        current = fast[i] - slow[i]
+        crossed_up = previous <= 0 < current
+        crossed_down = previous >= 0 > current
+        close = indicator.close(i)
+        if position is None:
+            if crossed_up and self.trade in ('both', 'long'):
+                if self.trend_ema == 0 or close > indicator.ema(self.trend_ema)[i]:
+                    stop = close * (1 - self.stop_pct / 100.0)
+                    target = (close * (1 + self.take_profit_pct / 100.0)
+                              if self.take_profit_pct > 0 else close * 1.5)  # far no-op target
+                    return Decision('enter_long', stop, target)
+            if crossed_down and self.trade in ('both', 'short'):
+                if self.trend_ema == 0 or close < indicator.ema(self.trend_ema)[i]:
+                    stop = close * (1 + self.stop_pct / 100.0)
+                    target = (close * (1 - self.take_profit_pct / 100.0)
+                              if self.take_profit_pct > 0 else close * 0.5)  # far no-op target
+                    return Decision('enter_short', stop, target)
+            return None
+        if position.side == 'long' and crossed_down:
+            return Decision('exit')
+        if position.side == 'short' and crossed_up:
+            return Decision('exit')
+        return None
+
+
+class IctSilverBullet(Strategy):
+    """ICT Silver Bullet — "first fair value gap of the 10-11 am New York hour",
+    ported from the desk's settings panel (smart-money family).
+
+    Provenance: the platform's documented rules, with the ambiguities resolved
+    and documented here. Formation: a 3-candle displacement leaves a fair value
+    gap (bullish: c3.low > c1.high) whose MIDDLE candle falls in the chosen
+    New York hour (AM 10-11, PM 14-15, London 03-04; DST handled), body >=
+    `displacement` ATRs, gap >= `min_gap` ATRs. Only the FIRST qualifying gap
+    per NY day and window is a setup. Bias: 'last_sweep' counts gaps against
+    the latest liquidity sweep (sweep of lows -> bullish gaps only, mirrored;
+    no sweep within 200 bars -> no trade), 'trend_ema' filters by the trend
+    EMA, 'both' passes everything. Retest: a later bar must trade into the
+    entry level (gap near edge, or its middle = "consequent encroachment")
+    within `wait_bars`; the engine then buys/sells at the NEXT bar's open —
+    exactly the panel's "it does not rest a limit order" semantics. Stop:
+    pattern extreme (min/max of the three FVG candles) buffered by
+    `stop_buffer` ATRs (interpretation of "extra room beyond the stop level";
+    the panel does not define the level itself). Target: nearest confirmed
+    swing level in the profit direction at least 1R away (swings use the same
+    `swing` fractal length as the bias), falling back to `rr` x R. Any trade
+    still open at the first bar at/after 16:00 New York is closed when
+    `close_at_ny_close` is set (decided at that bar, filled at its next open —
+    a documented one-bar-late approximation of "close at 4 pm"). The panel's
+    "AI double-check" and "News check" are advice-only and are not modeled.
+    """
+    name = 'ict_silver_bullet'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.window = params.get('window', 'am')
+        self.bias = params.get('bias', 'both')
+        self.trend_ema = int(params.get('trend_ema', 50))
+        self.swing = int(params.get('swing', 5))
+        self.displacement = float(params.get('displacement', 1.5))
+        self.min_gap = float(params.get('min_gap', 0.25))
+        self.entry = params.get('entry', 'edge')
+        self.wait_bars = int(params.get('wait_bars', 20))
+        self.stop_buffer = float(params.get('stop_buffer', 0.5))
+        self.target = params.get('target', 'liquidity')
+        self.rr = float(params.get('rr', 2.0))
+        self.atr_period = int(params.get('atr_period', 14))
+        self.close_at_ny_close = bool(params.get('close_at_ny_close', True))
+        self.trade = params.get('trade', 'both')
+        if self.window not in ('am', 'pm', 'london', 'all'):
+            raise ValueError('Invalid window')
+        if self.bias not in ('last_sweep', 'trend_ema', 'both'):
+            raise ValueError('Invalid bias')
+        if self.entry not in ('edge', 'middle'):
+            raise ValueError('Invalid entry level')
+        if self.target not in ('liquidity', 'r_multiple'):
+            raise ValueError('Invalid target mode')
+        if self.swing < 1 or self.displacement < 0 or self.min_gap < 0 or self.rr <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return max(30, self.atr_period * 2, (self.swing + 1) * 3,
+                   self.trend_ema if self.bias == 'trend_ema' else 0)
+
+    def indicators(self, candles):
+        self._candles = candles
+        self._swing_highs, self._swing_lows = _confirmed_swings(candles, self.swing)
+        n = len(candles)
+        self._last_hi = [None] * n
+        self._last_lo = [None] * n
+        for idx, value in self._swing_highs:
+            for j in range(idx, n):
+                self._last_hi[j] = value
+        for idx, value in self._swing_lows:
+            for j in range(idx, n):
+                self._last_lo[j] = value
+        self._used_slots = set()      # (ny_date, window) already consumed
+        self._active = None           # dict of the pending gap awaiting retest
+        return super().indicators(candles)
+
+    def _window_ok(self, dt):
+        if self.window == 'all':
+            return True
+        hour = _ny_local(dt).hour
+        return {'am': hour == 10, 'pm': hour == 14, 'london': hour == 3}[self.window]
+
+    def _latest_sweep(self, i):
+        """Direction of the most recent liquidity sweep within 200 bars: 'bullish'
+        (sweep of lows -> faded up) or 'bearish' (sweep of highs -> faded down)."""
+        for t in range(i - 1, max(0, i - 201), -1):
+            bar = self._candles[t]
+            prev_lo = self._last_lo[t - 1] if t >= 1 else None
+            if prev_lo is not None and bar.low < prev_lo and bar.close > prev_lo:
+                return 'bullish'
+            prev_hi = self._last_hi[t - 1] if t >= 1 else None
+            if prev_hi is not None and bar.high > prev_hi and bar.close < prev_hi:
+                return 'bearish'
+        return None
+
+    def _bias_ok(self, direction, i, indicator):
+        if self.bias == 'both':
+            return True
+        if self.bias == 'trend_ema':
+            close = indicator.close(i)
+            trend = indicator.ema(self.trend_ema)[i]
+            return (close > trend) if direction == 'bullish' else (close < trend)
+        return self._latest_sweep(i) == direction
+
+    def _try_new_gap(self, i, indicator):
+        if i < 2 or not self._window_ok(self._candles[i - 1].time):
+            return
+        c1, c2, c3 = self._candles[i - 2], self._candles[i - 1], self._candles[i]
+        atr = indicator.atr(self.atr_period)[i - 1]
+        if atr <= 0:
+            return
+        body = abs(c2.close - c2.open)
+        if self.displacement > 0 and body < self.displacement * atr:
+            return
+        bullish = c3.low > c1.high
+        bearish = c3.high < c1.low
+        if not (bullish or bearish):
+            return
+        if bullish and bearish:
+            return
+        direction = 'bullish' if bullish else 'bearish'
+        gap_size = (c3.low - c1.high) if bullish else (c1.low - c3.high)
+        if gap_size < self.min_gap * atr:
+            return
+        if not self._bias_ok(direction, i, indicator):
+            return
+        _, ny_date = _ny_minutes(c2.time)
+        slot = (ny_date, self.window)
+        if slot in self._used_slots:
+            return          # first qualifying gap of the window per NY day only
+        self._used_slots.add(slot)
+        if direction == 'bullish' and self.trade in ('both', 'long'):
+            level = c3.low if self.entry == 'edge' else (c1.high + c3.low) / 2.0
+            self._active = {'direction': 'bullish', 'level': level, 'formed': i,
+                            'extreme': min(c1.low, c2.low, c3.low)}
+        elif direction == 'bearish' and self.trade in ('both', 'short'):
+            level = c3.high if self.entry == 'edge' else (c3.high + c1.low) / 2.0
+            self._active = {'direction': 'bearish', 'level': level, 'formed': i,
+                            'extreme': max(c1.high, c2.high, c3.high)}
+        else:
+            self._active = None
+
+    def _retest_entry(self, i, indicator):
+        gap = self._active
+        bar = self._candles[i]
+        touched = (bar.low <= gap['level']) if gap['direction'] == 'bullish' \
+            else (bar.high >= gap['level'])
+        if not touched:
+            return None
+        atr = indicator.atr(self.atr_period)[i]
+        if atr <= 0:
+            return None
+        level = gap['level']
+        if gap['direction'] == 'bullish':
+            stop = gap['extreme'] - self.stop_buffer * atr
+            if stop >= level:
+                return None
+            risk = level - stop
+            target = self._liquidity_target(i, 'bullish', level, risk) \
+                if self.target == 'liquidity' else level + self.rr * risk
+            self._active = None
+            return Decision('enter_long', stop, max(target, level + 0.1 * risk))
+        stop = gap['extreme'] + self.stop_buffer * atr
+        if stop <= level:
+            return None
+        risk = stop - level
+        target = self._liquidity_target(i, 'bearish', level, risk) \
+            if self.target == 'liquidity' else level - self.rr * risk
+        self._active = None
+        return Decision('enter_short', stop, min(target, level - 0.1 * risk))
+
+    def _liquidity_target(self, i, direction, level, risk):
+        if direction == 'bullish':
+            candidates = [v for c, v in self._swing_highs if c <= i and v >= level + risk]
+            if candidates:
+                return min(candidates)
+            return level + self.rr * risk
+        candidates = [v for c, v in self._swing_lows if c <= i and v <= level - risk]
+        if candidates:
+            return max(candidates)
+        return level - self.rr * risk
+
+    def decide(self, i, indicator, position):
+        if position is not None:
+            if self.close_at_ny_close:
+                minutes, day = _ny_minutes(self._candles[i].time)
+                prev_minutes, prev_day = _ny_minutes(self._candles[i - 1].time) if i >= 1 else (0, day)
+                if minutes >= 16 * 60 and (prev_minutes < 16 * 60 or prev_day != day):
+                    return Decision('exit')
+            return None
+        if self._active is not None:
+            if i - self._active['formed'] > self.wait_bars:
+                self._active = None
+            else:
+                decision = self._retest_entry(i, indicator)
+                if decision is not None:
+                    return decision
+        if self._active is None:
+            self._try_new_gap(i, indicator)
+        return None
+
+
 def build_strategy(name, params):
     classes = {EmaCross.name: EmaCross, EmaCrossRegime.name: EmaCrossRegime,
                DonchianBreakout.name: DonchianBreakout, TrendPullback.name: TrendPullback,
@@ -460,7 +772,8 @@ def build_strategy(name, params):
                AdxDonchian.name: AdxDonchian, BbRsiReversion.name: BbRsiReversion,
                IbsReversion.name: IbsReversion, TurtleSoup.name: TurtleSoup,
                VolatilityBreakout.name: VolatilityBreakout, MacdCross.name: MacdCross,
-               IchimokuCross.name: IchimokuCross, SuperTrendFlip.name: SuperTrendFlip}
+               IchimokuCross.name: IchimokuCross, SuperTrendFlip.name: SuperTrendFlip,
+               EmaTrendCross.name: EmaTrendCross, IctSilverBullet.name: IctSilverBullet}
     if name not in classes:
         raise ValueError(f'Unknown strategy: {name}')
     return classes[name](**params)
@@ -1006,5 +1319,24 @@ def research_grid(family):
         for period in (7, 10):
             for mult in (2.0, 3.0):
                 grid.append({'family': family, 'period': period, 'mult': mult})
+        return grid
+    if family == EmaTrendCross.name:
+        grid = []
+        for fast, slow in ((12, 26), (21, 55), (50, 200)):
+            for trend_ema in (0, 200):
+                for stop_pct in (0.5, 2.0):
+                    grid.append({'family': family, 'fast': fast, 'slow': slow,
+                                 'trend_ema': trend_ema, 'stop_pct': stop_pct,
+                                 'take_profit_pct': 0.0, 'trade': 'both'})
+        return grid
+    if family == IctSilverBullet.name:
+        grid = []
+        for bias in ('last_sweep', 'trend_ema', 'both'):
+            for entry in ('edge', 'middle'):
+                grid.append({'family': family, 'window': 'am', 'bias': bias,
+                             'trend_ema': 50, 'swing': 5, 'displacement': 1.5,
+                             'min_gap': 0.25, 'entry': entry, 'wait_bars': 20,
+                             'stop_buffer': 0.5, 'target': 'liquidity', 'rr': 2.0,
+                             'atr_period': 14, 'close_at_ny_close': True, 'trade': 'both'})
         return grid
     raise ValueError(f'Unknown research family: {family}')
