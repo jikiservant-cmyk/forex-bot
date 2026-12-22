@@ -207,3 +207,16 @@ pattern of the D1 pullback lead; adx_donchian reproduces the source's own findin
 kill its edge (CI [−0.73,−0.24]). Full detail: `backtest/reports/HUNT_repo_strategies_2026-12-18.md`,
 consolidated: `backtest/reports/HUNT_summary_2026-12-18.md`. Grand total: >155 evaluations,
 0 passed. Sealed holdout unopened. Nothing here authorizes trading real money.
+
+### Phase 5 — Multi-pair sweep (2026-12-18)
+
+Tested the folklore "easier" pairs (XAUUSD gold, GBPJPY, AUDJPY, USDCAD; 2012–2022
+D1+H1 from komo135/forex-historical-data, MT5-point scale normalized per pair,
+pair-appropriate conservative costs incl. quote-currency commissions) with the identical
+gate: 0 of 56 evaluations passed. Decisive: the pullback family at scale is zero (GBPJPY
+H1, 1,158 OOS trades, +0.02p CI [−0.02,+0.06]) — resolving the EURUSD-D1 pullback lead as
+small-sample noise; gold is the hardest pair, not the easiest (all families significantly
+negative at real gold costs); connors_rsi2 wins 53–67% of trades and loses money on nearly
+every pair; adx_donchian significantly negative on all four. Full detail:
+`backtest/reports/HUNT_multipair_2026-12-18.md`. Grand total >210 evaluations, 0 passed.
+Sealed EURUSD holdout unopened. Nothing authorizes real money.

@@ -305,7 +305,8 @@ class ResearchSkillsTests(unittest.TestCase):
         self.assertIsNone(strategy.decide(3, under_trend, None))               # trend gate blocks
 
     def test_research_grids_cover_all_new_families(self):
-        for family in ('connors_rsi2', 'tsmom', 'session_breakout', 'adx_donchian', 'bb_rsi_reversion'):
+        for family in ('ema_cross', 'ema_cross_regime', 'connors_rsi2', 'tsmom',
+                       'session_breakout', 'adx_donchian', 'bb_rsi_reversion'):
             grid = research_grid(family)
             self.assertTrue(all(point['family'] == family for point in grid))
             for point in grid:

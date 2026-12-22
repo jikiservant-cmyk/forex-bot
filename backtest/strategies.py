@@ -560,6 +560,21 @@ class BbRsiReversion(Strategy):
 
 def research_grid(family):
     """Small grids for candidate hunting; every point is tried, none are hidden."""
+    if family == EmaCross.name:
+        grid = []
+        for fast, slow in ((12, 26), (50, 200)):
+            for rr in (2.0, 3.0):
+                grid.append({'family': family, 'fast': fast, 'slow': slow,
+                             'atr_period': 14, 'sl_atr': 2.0, 'rr': rr})
+        return grid
+    if family == EmaCrossRegime.name:
+        grid = []
+        for chop_atr_pct in (0.0, 0.002):
+            for sl_atr in (2.0, 3.0):
+                grid.append({'family': family, 'fast': 12, 'slow': 26, 'regime': 200,
+                             'chop_atr_pct': chop_atr_pct, 'atr_period': 14,
+                             'sl_atr': sl_atr, 'rr': 2.0})
+        return grid
     if family == DonchianBreakout.name:
         grid = []
         for entry_n, exit_n in ((20, 10), (55, 20)):

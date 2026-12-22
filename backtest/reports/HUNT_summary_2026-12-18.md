@@ -61,6 +61,18 @@ hit the same walk-forward gate on the long data:
 Research-gate PASS: 0 of 8. **Grand total after phase 4: >155 evaluations. 0 passed.**
 Sealed 2025-H2 holdout remains unopened.
 
+### Phase 5 — Multi-pair sweep ("easier pairs than EURUSD", 2026-12-18, full detail: HUNT_multipair_2026-12-18.md)
+
+Tested the folklore-easy pairs XAUUSD (gold), GBPJPY, AUDJPY, USDCAD (komo135
+forex-historical-data, 2012–2022, D1+H1, pair-appropriate conservative costs) with the
+same gate: **0 of 56 evaluations passed**. Decisive readings: (1) the pullback family at
+scale is zero — GBPJPY H1 1,158 OOS trades land at +0.02p CI [−0.02,+0.06], resolving
+the EURUSD-D1 pullback lead as small-sample noise; (2) gold is the hardest pair, not the
+easiest — every family significantly negative at real gold costs; (3) connors_rsi2 wins
+53–67% of trades everywhere and loses money almost everywhere (win rate ≠ edge);
+(4) adx_donchian significantly negative on all four pairs. Grand total >210 evaluations,
+0 passed.
+
 ## If the user wants to continue (not a recommendation to trade)
 - Demo forward-track a frozen `pullback D1` candidate (params: trend 100, rsi 7/40/75,
   atr 14, sl_atr 1.5, rr 3.0, no time stop) for 6-12 months and compare live vs backtest.

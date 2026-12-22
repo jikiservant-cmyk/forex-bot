@@ -237,3 +237,10 @@ breakout, BB+RSI range reversion. All 8 evaluations FAIL the same gate on 2000�
 excluding zero on the negative side) and an independent reproduction of a published
 strategy's own cost-fragility. Details: `backtest/reports/HUNT_repo_strategies_2026-12-18.md`
 and `backtest/reports/HUNT_summary_2026-12-18.md`.
+
+### Phase 5 — Multi-pair sweep (2026-12-18)
+"Fasier pairs than EURUSD" — XAUUSD, GBPJPY, AUDJPY, USDCAD (2012–2022 D1+H1,
+pair-appropriate costs, same gate): **0 of 56 evaluations passed**. The pullback family
+at scale is zero (GBPJPY H1: 1,158 OOS trades, +0.02 pips, CI crosses zero) — the
+EURUSD-D1 pullback lead is now resolved as small-sample noise; gold is the *hardest*
+pair, not the easiest. Details: `backtest/reports/HUNT_multipair_2026-12-18.md`.
