@@ -9,3 +9,4 @@ __pycache__/
 *.rdb
 backtest/data/
 backtest/reports/*.json
+backtest/tracker_logs/
