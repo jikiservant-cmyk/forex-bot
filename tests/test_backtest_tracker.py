@@ -33,7 +33,8 @@ class FrozenGovernanceTests(unittest.TestCase):
     def test_committed_config_loads_and_builds(self):
         candidates = load_frozen(FROZEN)
         ids = {c.candidate_id for c in candidates}
-        self.assertEqual(ids, {'eurusd_d1_pullback_2026', 'gbpjpy_h1_pullback_2026'})
+        self.assertEqual(ids, {'eurusd_d1_pullback_2026', 'gbpjpy_h1_pullback_2026',
+                               'eurusd_h1_rsi_reversal_2026', 'xauusd_h1_cci_momentum_2026'})
         for candidate in candidates:
             candidate.strategy()      # must build
             candidate.cost_model()    # must validate

@@ -12,6 +12,11 @@ turns "a lead" into "months of real signals matching a frozen expectation".
 | eurusd_h1_rsi_reversal_2026 | EURUSD 1h | RSI(14), buy <30 / sell >70, exit at 50, no confirm, hard stop 3% | 2433 tr, WR 63.5%, +0.37 pips/tr |
 | eurusd_d1_pullback_2026 | EURUSD 1d | trend EMA100, RSI(7) pullback 40→75, ATR stop 2.5, RR 3 | 303 tr, WR 61.1%, +11.05 pips/tr |
 | gbpjpy_h1_pullback_2026 | GBPJPY 1h | modal WF train-window selection (2012-2022) | see file |
+| xauusd_h1_cci_momentum_2026 | XAUUSD 1h | CCI(20) beyond ±100, exit at 0, stop 3% | 851 tr, WR 34.5%, +35.7 gold-pips/tr |
+
+2026 preview (free evidence, TEST_2026_OOS.md): D1 pullback **+32.4 pips (positive)**,
+gold CCI +79.8 gold-pips (3/3 positive years 2024-2026), GBPJPY pullback and RSI
+Reversal negative in 2026 — they stay tracked as-is; the log is the judge.
 
 Lead warnings (why these and only these): RSI Reversal is the only catalogue
 template positive in BOTH EURUSD eras (thin and cost-sensitive — expect months

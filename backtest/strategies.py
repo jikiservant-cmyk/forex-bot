@@ -2376,8 +2376,7 @@ class CustomRulesExample(Strategy):
 # ---------------------------------------------------------------------------
 
 def _cost_bp(costs, entry, exit_):
-    spread = getattr(costs, 'spread', None)
-    if spread is None:  # PctCostModel
+    if hasattr(costs, 'spread_pct'):  # PctCostModel (also inherits a zero `spread`)
         spread_pct = costs.spread_pct
         slip_pct = costs.slippage_pct
         commission_pct = costs.commission_pct
@@ -2386,6 +2385,7 @@ def _cost_bp(costs, entry, exit_):
         gross = (fill_exit - fill_entry) / entry * 1e4
         fees = commission_pct * (fill_entry + fill_exit) / entry * 1e4
         return gross - fees
+    spread = costs.spread
     slip = costs.slippage
     commission = costs.commission_per_lot_round_turn
     contract = costs.contract_size
@@ -2413,7 +2413,7 @@ def simulate_grid(candles, costs, *, anchor=None, step_pct=1.0, levels=5,
             candle = candles[i]
             if waiting:
                 if candle.low <= entry_price:
-                    fill = entry_price if candle.open <= entry_price else candle.open
+                    fill = min(candle.open, entry_price)   # buy limit fills at the level or better
                     entry = (i, fill)
                     waiting = False
                 continue

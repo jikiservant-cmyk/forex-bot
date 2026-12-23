@@ -82,6 +82,30 @@
     "expectancy_pips": 0.369
    },
    "provenance": "catalogue template at PRE-DECLARED catalogue defaults (no selection on test data); walk-forward OOS EURUSD H1 2014-2023 +1.48p/894 tr and 2024-2025H1 +4.30p/138 tr both positive (CIs cross zero - a LEAD, not proof); gold negative; expectation = full-history 2014-2023 run at frozen params; thin and cost-sensitive (2-pip spread)"
+  },
+  {
+   "candidate_id": "xauusd_h1_cci_momentum_2026",
+   "pair": "XAUUSD",
+   "timeframe": "H1",
+   "family": "cci_momentum",
+   "params": {
+    "family": "cci_momentum",
+    "period": 20,
+    "entry": 100.0,
+    "stop_pct": 3.0,
+    "trade": "both"
+   },
+   "costs": {
+    "spread": 0.25,
+    "slippage": 0.1,
+    "commission_per_lot_round_turn": 7000.0
+   },
+   "expected": {
+    "trades": 851,
+    "win_rate": 0.345,
+    "expectancy_pips": 35.7
+   },
+   "provenance": "2026 OOS screen (37 families x 4 markets, defaults only) + year-split validation on untouched OANDA data: gold H1 CCI momentum positive 3/3 years 2024 +8.8 / 2025 +21.6 / 2026 +79.8 gold-pips per trade (2026 CI [11,159] excludes zero, MC 0.01). Selected after the 2026 pass; 2024+2025 are the out-of-sample corroboration. Trend-riding on gold - expect flat years if gold stops trending."
   }
  ],
  "frozen_on": "2026-12-18",
