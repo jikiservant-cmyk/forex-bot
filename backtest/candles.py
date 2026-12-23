@@ -22,6 +22,7 @@ class Candle:
     high: float
     low: float
     close: float
+    volume: float = 0.0
 
 
 _TIME_HEADERS = ('time', 'timestamp', 'date', 'datetime', 'datetime utc')
@@ -67,7 +68,13 @@ def _row_to_candle(mapping):
         raise DataError(f'Missing column: {missing}') from None
     if high < max(open_, close) or low > min(open_, close) or high < low:
         raise DataError(f'Inconsistent OHLC at {time.isoformat()}')
-    return Candle(time, open_, high, low, close)
+    volume = 0.0
+    if 'volume' in mapping and str(mapping['volume']).strip() != '':
+        try:
+            volume = float(str(mapping['volume']).strip())
+        except ValueError:
+            raise DataError(f'Invalid volume at {time.isoformat()}') from None
+    return Candle(time, open_, high, low, close, volume)
 
 
 def load_csv(path):
@@ -90,6 +97,10 @@ def load_csv(path):
     if any(cell in _TIME_HEADERS for cell in first) and all(cell in first for cell in _OHLC):
         header = {name: first.index(name) for name in _OHLC}
         header['time'] = first.index(next(cell for cell in first if cell in _TIME_HEADERS))
+        for vol_name in ('volume', 'tick_volume', 'vol'):
+            if vol_name in first:
+                header['volume'] = first.index(vol_name)
+                break
         rows = rows[1:]
     elif not rows[0][0].replace('.', '', 1).isdigit() and not rows[0][0][:4].isdigit():
         raise DataError('Unrecognized header row')
@@ -99,10 +110,14 @@ def load_csv(path):
     for index, row in enumerate(rows):
         if header is not None:
             mapping = {name: row[header[name]] for name in ('time',) + _OHLC}
+            if 'volume' in header:
+                mapping['volume'] = row[header['volume']]
         else:
             if len(row) < 5:
                 raise DataError(f'Row {index + 1} has fewer than 5 columns')
             mapping = {'time': row[0], 'open': row[1], 'high': row[2], 'low': row[3], 'close': row[4]}
+            if len(row) >= 6:
+                mapping['volume'] = row[5]
         candles.append(_row_to_candle(mapping))
     previous = None
     deltas = {}
@@ -132,17 +147,18 @@ def resample(candles, minutes):
     for candle in candles:
         key = int(candle.time.timestamp()) // span_seconds
         if key not in buckets:
-            buckets[key] = [candle.time, candle.open, candle.high, candle.low, candle.close]
+            buckets[key] = [candle.time, candle.open, candle.high, candle.low, candle.close, candle.volume]
         else:
             bucket = buckets[key]
             bucket[2] = max(bucket[2], candle.high)
             bucket[3] = min(bucket[3], candle.low)
             bucket[4] = candle.close
+            bucket[5] += candle.volume
     output = []
     for key in sorted(buckets):
         bucket = buckets[key]
         time = datetime.fromtimestamp(key * span_seconds, tz=timezone.utc)
         if bucket[2] < max(bucket[1], bucket[4]) or bucket[3] > min(bucket[1], bucket[4]) or bucket[2] < bucket[3]:
             raise DataError('Inconsistent OHLC while resampling')
-        output.append(Candle(time, bucket[1], bucket[2], bucket[3], bucket[4]))
+        output.append(Candle(time, bucket[1], bucket[2], bucket[3], bucket[4], bucket[5]))
     return output

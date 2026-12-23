@@ -254,3 +254,248 @@ class IndicatorFactory:
             line[i] = final_dn[i] if direction[i] == 1 else final_up[i]
         self._ema[key] = (direction, line)
         return direction, line
+
+    def stdev(self, period):
+        """Rolling population standard deviation of closes over `period` bars."""
+        if type(period) is not int or period < 2:
+            raise ValueError('Invalid stdev period')
+        key = ('stdev', period)
+        if key not in self._ema:
+            values = []
+            window = []
+            for close in self._closes:
+                window.append(close)
+                if len(window) > period:
+                    window.pop(0)
+                m = sum(window) / len(window)
+                values.append((sum((x - m) ** 2 for x in window) / len(window)) ** 0.5)
+            self._ema[key] = values
+        return self._ema[key]
+
+    def roc(self, period, smooth=1):
+        """Rate of change close[i]/close[i-period]-1, smoothed by SMA(`smooth`)."""
+        if type(period) is not int or period < 1 or type(smooth) is not int or smooth < 1:
+            raise ValueError('Invalid ROC parameters')
+        key = ('roc', period, smooth)
+        if key not in self._ema:
+            raw = self.momentum(period)
+            if smooth == 1:
+                values = list(raw)
+            else:
+                values = []
+                window = []
+                total = 0.0
+                for value in raw:
+                    window.append(value)
+                    total += value
+                    if len(window) > smooth:
+                        total -= window.pop(0)
+                    values.append(total / len(window))
+            self._ema[key] = values
+        return self._ema[key]
+
+    def williams_r(self, period):
+        """Williams %R in [-100, 0] over `period` bars."""
+        if type(period) is not int or period < 1:
+            raise ValueError('Invalid Williams %R period')
+        key = ('willr', period)
+        if key not in self._ema:
+            values = []
+            highs = self.rolling_high(period)
+            lows = self.rolling_low(period)
+            for i in range(len(self._closes)):
+                span = highs[i] - lows[i]
+                values.append(-100.0 * (highs[i] - self._closes[i]) / span if span > 0 else -50.0)
+            self._ema[key] = values
+        return self._ema[key]
+
+    def stochastic(self, k_period=14, k_smooth=3, d_period=3):
+        """Stochastic %K (smoothed) and %D."""
+        if min(type(p) is int and p >= 1 for p in (k_period, k_smooth, d_period)) is False:
+            raise ValueError('Invalid stochastic parameters')
+        key = ('stoch', k_period, k_smooth, d_period)
+        if key not in self._ema:
+            highs = self.rolling_high(k_period)
+            lows = self.rolling_low(k_period)
+            raw = []
+            for i in range(len(self._closes)):
+                span = highs[i] - lows[i]
+                raw.append(100.0 * (self._closes[i] - lows[i]) / span if span > 0 else 50.0)
+
+            def smooth(series, length):
+                out, window, total = [], [], 0.0
+                for value in series:
+                    window.append(value)
+                    total += value
+                    if len(window) > length:
+                        total -= window.pop(0)
+                    out.append(total / len(window))
+                return out
+            k = smooth(raw, k_smooth)
+            d = smooth(k, d_period)
+            self._ema[key] = (k, d)
+        return self._ema[key]
+
+    def stoch_rsi(self, rsi_period=14, stoch_period=14, k_smooth=3, d_period=3):
+        """Stochastic applied to the RSI series: %K/%D of RSI in [0, 100]."""
+        key = ('stochrsi', rsi_period, stoch_period, k_smooth, d_period)
+        if key not in self._ema:
+            rsi_values = self.rsi(rsi_period)
+
+            def smooth(series, length):
+                out, window, total = [], [], 0.0
+                for value in series:
+                    window.append(value)
+                    total += value
+                    if len(window) > length:
+                        total -= window.pop(0)
+                    out.append(total / len(window))
+                return out
+            raw = []
+            for i in range(len(self._closes)):
+                start = max(0, i - stoch_period + 1)
+                window = rsi_values[start:i + 1]
+                highest, lowest = max(window), min(window)
+                span = highest - lowest
+                raw.append(100.0 * (rsi_values[i] - lowest) / span if span > 0 else 50.0)
+            k = smooth(raw, k_smooth)
+            d = smooth(k, d_period)
+            self._ema[key] = (k, d)
+        return self._ema[key]
+
+    def cci(self, period=20):
+        """Commodity Channel Index on typical price."""
+        if type(period) is not int or period < 1:
+            raise ValueError('Invalid CCI period')
+        key = ('cci', period)
+        if key not in self._ema:
+            tp = [(c.high + c.low + c.close) / 3 for c in self._candles]
+            values = []
+            window = []
+            for i, value in enumerate(tp):
+                window.append(value)
+                if len(window) > period:
+                    window.pop(0)
+                m = sum(window) / len(window)
+                deviation = sum(abs(x - m) for x in window) / len(window)
+                values.append((value - m) / (0.015 * deviation) if deviation > 0 else 0.0)
+            self._ema[key] = values
+        return self._ema[key]
+
+    def psar(self, step=0.02, max_af=0.2):
+        """Parabolic SAR (Wilder). Returns (sar, direction) lists; direction 1
+        means the SAR trails below an uptrend. Recursive from bar 0 like the
+        classic indicator; at index i only bars <= i are used."""
+        if not 0 < step <= 0.5 or not 0 < max_af <= 1:
+            raise ValueError('Invalid PSAR parameters')
+        key = ('psar', step, max_af)
+        if key not in self._ema:
+            n = len(self._candles)
+            sar = [0.0] * n
+            direction = [1] * n
+            if n:
+                sar[0] = self._candles[0].low
+            af = step
+            ep = self._candles[0].high if n else 0.0
+            for i in range(1, n):
+                candle = self._candles[i]
+                prev_sar = sar[i - 1]
+                current = prev_sar + af * (ep - prev_sar)
+                if direction[i - 1] == 1:
+                    current = min(current, self._candles[i - 1].low)
+                    if i >= 2:
+                        current = min(current, self._candles[i - 2].low)
+                    if candle.low < current:
+                        direction[i] = -1
+                        current = ep
+                        ep = candle.low
+                        af = step
+                    else:
+                        direction[i] = 1
+                        if candle.high > ep:
+                            ep = candle.high
+                            af = min(max_af, af + step)
+                else:
+                    current = max(current, self._candles[i - 1].high)
+                    if i >= 2:
+                        current = max(current, self._candles[i - 2].high)
+                    if candle.high > current:
+                        direction[i] = 1
+                        current = ep
+                        ep = candle.high
+                        af = step
+                    else:
+                        direction[i] = -1
+                        if candle.low < ep:
+                            ep = candle.low
+                            af = min(max_af, af + step)
+                sar[i] = current
+            self._ema[key] = (sar, direction)
+        return self._ema[key]
+
+    def heikin_ashi(self):
+        """Heikin Ashi candles as (open, high, low, close) tuples; HA[i] uses
+        only candles <= i."""
+        key = ('heikin',)
+        if key not in self._ema:
+            values = []
+            previous = None
+            for candle in self._candles:
+                ha_close = (candle.open + candle.high + candle.low + candle.close) / 4
+                ha_open = (previous[0] + previous[3]) / 2 if previous else (candle.open + candle.close) / 2
+                ha_high = max(candle.high, ha_open, ha_close)
+                ha_low = min(candle.low, ha_open, ha_close)
+                previous = (ha_open, ha_high, ha_low, ha_close)
+                values.append(previous)
+            self._ema[key] = values
+        return self._ema[key]
+
+    def ichimoku(self, tenkan=9, kijun=26, senkou=52):
+        """Tenkan, Kijun and the Senkou spans PLOTTED at bar i (computed from
+        bars <= i - kijun displacement, the causal Hosoda convention). Spans are
+        None until the displacement is available."""
+        if min(type(p) is int and p >= 1 for p in (tenkan, kijun, senkou)) is False:
+            raise ValueError('Invalid ichimoku parameters')
+        key = ('ichimoku', tenkan, kijun, senkou)
+        if key not in self._ema:
+            n = len(self._candles)
+            tenkan_l, kijun_l = [None] * n, [None] * n
+            for i in range(n):
+                if i >= tenkan - 1:
+                    window = self._candles[i - tenkan + 1:i + 1]
+                    tenkan_l[i] = (max(c.high for c in window) + min(c.low for c in window)) / 2
+                if i >= kijun - 1:
+                    window = self._candles[i - kijun + 1:i + 1]
+                    kijun_l[i] = (max(c.high for c in window) + min(c.low for c in window)) / 2
+            span_a, span_b = [None] * n, [None] * n
+            for i in range(n):
+                source = i - kijun
+                if source >= 0 and tenkan_l[source] is not None and kijun_l[source] is not None:
+                    span_a[i] = (tenkan_l[source] + kijun_l[source]) / 2
+                if source >= senkou - 1:
+                    window = self._candles[source - senkou + 1:source + 1]
+                    span_b[i] = (max(c.high for c in window) + min(c.low for c in window)) / 2
+            self._ema[key] = (tenkan_l, kijun_l, span_a, span_b)
+        return self._ema[key]
+
+    def vwap(self, period):
+        """Rolling volume-weighted average typical price over `period` bars.
+        Requires real volume data (raises ValueError otherwise)."""
+        if type(period) is not int or period < 1:
+            raise ValueError('Invalid VWAP period')
+        if sum(c.volume for c in self._candles) <= 0:
+            raise ValueError('VWAP requires volume data')
+        key = ('vwap', period)
+        if key not in self._ema:
+            values = []
+            window = []
+            for candle in self._candles:
+                tp = (candle.high + candle.low + candle.close) / 3
+                volume = candle.volume if candle.volume > 0 else 1.0
+                window.append((tp * volume, volume))
+                if len(window) > period:
+                    window.pop(0)
+                total_volume = sum(v for _, v in window)
+                values.append(sum(tv for tv, _ in window) / total_volume if total_volume > 0 else tp)
+            self._ema[key] = values
+        return self._ema[key]

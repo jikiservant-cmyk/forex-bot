@@ -6,7 +6,7 @@ signal (EMA 8/21 on closed candles), traded symmetrically on crossovers.
 trend-regime filter (longs only above a slow EMA, shorts only below) and an
 optional ATR chop filter. These are research candidates, not recommendations.
 """
-from backtest.engine import Decision
+from backtest.engine import Decision, Trade
 from backtest.indicators import IndicatorFactory
 
 
@@ -314,6 +314,9 @@ class MacdCross(Strategy):
         self.signal = int(params.get('signal', 9))
         self.trend = int(params.get('trend', 0))
         self.sl_atr = float(params.get('sl_atr', 3.0))
+        self.zero_filter = bool(int(params.get('zero_filter', 0)))   # catalogue 'MACD Momentum'
+        self.rsi_gate = int(params.get('rsi_gate', 0))               # catalogue 'MACD + RSI Confluence'
+        self.rsi_period = int(params.get('rsi_period', 14))
         if self.fast >= self.slow or self.sl_atr <= 0:
             raise ValueError('Invalid strategy parameters')
 
@@ -333,9 +336,15 @@ class MacdCross(Strategy):
             if atr <= 0:
                 return None
             close = indicator.close(i)
-            if crossed_up and (self.trend == 0 or close > indicator.ema(self.trend)[i]):
+            rsi_ok = True
+            if self.rsi_gate:
+                rsi = indicator.rsi(self.rsi_period)[i]
+                rsi_ok = not (rsi > self.rsi_gate or rsi < 100 - self.rsi_gate)
+            zero_ok_long = not self.zero_filter or macd_line[i] > 0
+            zero_ok_short = not self.zero_filter or macd_line[i] < 0
+            if crossed_up and zero_ok_long and rsi_ok and (self.trend == 0 or close > indicator.ema(self.trend)[i]):
                 return Decision('enter_long', close - self.sl_atr * atr, close + self.sl_atr * 2 * atr)
-            if crossed_down and (self.trend == 0 or close < indicator.ema(self.trend)[i]):
+            if crossed_down and zero_ok_short and rsi_ok and (self.trend == 0 or close < indicator.ema(self.trend)[i]):
                 return Decision('enter_short', close + self.sl_atr * atr, close - self.sl_atr * 2 * atr)
             return None
         if position.side == 'long' and crossed_down:
@@ -773,7 +782,17 @@ def build_strategy(name, params):
                IbsReversion.name: IbsReversion, TurtleSoup.name: TurtleSoup,
                VolatilityBreakout.name: VolatilityBreakout, MacdCross.name: MacdCross,
                IchimokuCross.name: IchimokuCross, SuperTrendFlip.name: SuperTrendFlip,
-               EmaTrendCross.name: EmaTrendCross, IctSilverBullet.name: IctSilverBullet}
+               EmaTrendCross.name: EmaTrendCross, IctSilverBullet.name: IctSilverBullet,
+               TripleEmaAlignment.name: TripleEmaAlignment, PsarFlip.name: PsarFlip,
+               IchimokuBreakout.name: IchimokuBreakout, HeikinAshiTrend.name: HeikinAshiTrend,
+               AdxEmaCross.name: AdxEmaCross, KeltnerBreakout.name: KeltnerBreakout,
+               AtrVolatilityBreakout.name: AtrVolatilityBreakout, RsiReversal.name: RsiReversal,
+               BbMeanReversion.name: BbMeanReversion, ZScoreReversion.name: ZScoreReversion,
+               VwapReversion.name: VwapReversion, CciMomentum.name: CciMomentum,
+               RocMomentum.name: RocMomentum, WilliamsPullback.name: WilliamsPullback,
+               StochCrossover.name: StochCrossover, StochRsiReversal.name: StochRsiReversal,
+               LiquiditySweep.name: LiquiditySweep, FvgRetest.name: FvgRetest,
+               SweepStructureFvg.name: SweepStructureFvg, CustomRulesExample.name: CustomRulesExample}
     if name not in classes:
         raise ValueError(f'Unknown strategy: {name}')
     return classes[name](**params)
@@ -904,8 +923,12 @@ class SqueezeBreakout(Strategy):
         self.sl_atr = float(params.get('sl_atr', 1.5))
         self.rr = float(params.get('rr', 3.0))
         self.time_stop = int(params.get('time_stop', 40))
+        self.squeeze_mode = params.get('squeeze_mode', 'bb_kc')   # or 'tightest' (catalogue)
+        self.lookback = int(params.get('lookback', 60))
         if self.bb_period < 2 or self.sl_atr <= 0 or self.rr <= 0:
             raise ValueError('Invalid strategy parameters')
+        if self.squeeze_mode not in ('bb_kc', 'tightest'):
+            raise ValueError('Invalid squeeze mode')
 
     def warmup(self):
         return max(self.bb_period, self.kc_atr, self.atr_period) * 3
@@ -923,8 +946,15 @@ class SqueezeBreakout(Strategy):
             return None
         upper, lower = indicator.bollinger(self.bb_period, self.bb_mult)
         basis = indicator.sma(self.bb_period)[i - 1]
-        band = indicator.atr(self.kc_atr)[i - 1] * self.kc_mult
-        squeezed = upper[i - 1] < basis + band and lower[i - 1] > basis - band
+        if self.squeeze_mode == 'tightest':
+            width = upper[i - 1] - lower[i - 1]
+            lookbacks = []
+            for j in range(max(self.bb_period, i - self.lookback + 1), i):
+                lookbacks.append(upper[j] - lower[j])
+            squeezed = lookbacks and width <= min(lookbacks)
+        else:
+            band = indicator.atr(self.kc_atr)[i - 1] * self.kc_mult
+            squeezed = upper[i - 1] < basis + band and lower[i - 1] > basis - band
         if not squeezed:
             return None
         if close > upper[i - 1]:
@@ -1322,9 +1352,9 @@ def research_grid(family):
         return grid
     if family == EmaTrendCross.name:
         grid = []
-        for fast, slow in ((12, 26), (21, 55), (50, 200)):
+        for fast, slow in ((9, 21), (12, 26), (21, 55), (50, 200)):
             for trend_ema in (0, 200):
-                for stop_pct in (0.5, 2.0):
+                for stop_pct in (2.0, 3.0, 5.0):
                     grid.append({'family': family, 'fast': fast, 'slow': slow,
                                  'trend_ema': trend_ema, 'stop_pct': stop_pct,
                                  'take_profit_pct': 0.0, 'trade': 'both'})
@@ -1339,4 +1369,1114 @@ def research_grid(family):
                              'stop_buffer': 0.5, 'target': 'liquidity', 'rr': 2.0,
                              'atr_period': 14, 'close_at_ny_close': True, 'trade': 'both'})
         return grid
+    catalogue = {
+        # (family, [param dicts...]) - small honest grids centred on the catalogue defaults
+        TripleEmaAlignment.name: [{'fast': 8, 'mid': 21, 'slow': 55, 'stop_pct': 3.0},
+                                  {'fast': 8, 'mid': 21, 'slow': 55, 'stop_pct': 5.0}],
+        PsarFlip.name: [{'step': 0.02, 'max_af': 0.2, 'stop_pct': 5.0},
+                        {'step': 0.03, 'max_af': 0.2, 'stop_pct': 5.0}],
+        IchimokuBreakout.name: [{'tenkan': 9, 'kijun': 26, 'senkou': 52, 'stop_pct': 5.0}],
+        HeikinAshiTrend.name: [{'streak': 3, 'stop_pct': 4.0}, {'streak': 5, 'stop_pct': 4.0}],
+        AdxEmaCross.name: [{'fast': 9, 'slow': 21, 'adx_min': 25.0, 'stop_pct': 3.0},
+                           {'fast': 12, 'slow': 26, 'adx_min': 25.0, 'stop_pct': 3.0}],
+        KeltnerBreakout.name: [{'ema_period': 20, 'atr_period': 10, 'mult': 2.0, 'stop_pct': 3.0},
+                               {'ema_period': 20, 'atr_period': 20, 'mult': 2.0, 'stop_pct': 3.0}],
+        AtrVolatilityBreakout.name: [{'atr_period': 14, 'mult': 1.5, 'trail': 2.0, 'stop_pct': 3.0},
+                                     {'atr_period': 14, 'mult': 1.5, 'trail': 3.0, 'stop_pct': 3.0}],
+        RsiReversal.name: [{'confirm': 0, 'stop_pct': 3.0}, {'confirm': 1, 'stop_pct': 3.0}],
+        BbMeanReversion.name: [{'period': 20, 'mult': 2.0, 'stop_pct': 2.5},
+                               {'period': 20, 'mult': 1.5, 'stop_pct': 2.5}],
+        ZScoreReversion.name: [{'lookback': 50, 'entry_z': 2.0, 'stop_pct': 3.0},
+                               {'lookback': 50, 'entry_z': 1.5, 'stop_pct': 3.0}],
+        VwapReversion.name: [{'vwap_period': 96, 'threshold': 0.005, 'stop_pct': 2.5},
+                             {'vwap_period': 96, 'threshold': 0.003, 'stop_pct': 2.5}],
+        CciMomentum.name: [{'period': 20, 'entry': 100.0, 'stop_pct': 3.0},
+                           {'period': 20, 'entry': 150.0, 'stop_pct': 3.0}],
+        RocMomentum.name: [{'period': 24, 'smooth': 3, 'stop_pct': 3.0},
+                           {'period': 12, 'smooth': 3, 'stop_pct': 3.0}],
+        WilliamsPullback.name: [{'oversold': -80.0, 'overbought': -20.0, 'stop_pct': 3.0},
+                                {'oversold': -90.0, 'overbought': -10.0, 'stop_pct': 3.0}],
+        StochCrossover.name: [{'zone': 20.0, 'stop_pct': 2.5}, {'zone': 25.0, 'stop_pct': 2.5}],
+        StochRsiReversal.name: [{'zone': 20.0, 'stop_pct': 2.5}, {'zone': 15.0, 'stop_pct': 2.5}],
+        LiquiditySweep.name: [{'range_mode': 'asian', 'rr': 2.0, 'stop_pct': 2.0},
+                              {'range_mode': 'prevday', 'rr': 2.0, 'stop_pct': 2.0}],
+        FvgRetest.name: [{'displacement': 1.5, 'wait_bars': 20, 'stop_pct': 2.0, 'rr': 2.0},
+                         {'displacement': 2.0, 'wait_bars': 10, 'stop_pct': 2.0, 'rr': 2.0}],
+        SweepStructureFvg.name: [{'swing': 5, 'displacement': 1.5, 'wait_bars': 20, 'stop_pct': 2.0, 'rr': 2.0}],
+        CustomRulesExample.name: [{'fast': 9, 'slow': 21, 'rsi_gate': 50.0, 'stop_pct': 3.0},
+                                  {'fast': 9, 'slow': 21, 'rsi_gate': 55.0, 'stop_pct': 3.0}],
+        # catalogue-mapped families: add catalogue-default points to their grids
+        MacdCross.name: [{'fast': 12, 'slow': 26, 'signal': 9, 'zero_filter': 0, 'sl_atr': 3.0},
+                         {'fast': 12, 'slow': 26, 'signal': 9, 'zero_filter': 1, 'sl_atr': 3.0},
+                         {'fast': 12, 'slow': 26, 'signal': 9, 'rsi_gate': 70, 'sl_atr': 3.0}],
+        DonchianBreakout.name: [{'entry_n': 20, 'exit_n': 10, 'sl_atr': 2.0},
+                                {'entry_n': 20, 'exit_n': 10, 'sl_atr': 4.0}],
+        SqueezeBreakout.name: [{'squeeze_mode': 'tightest', 'lookback': 60, 'sl_atr': 1.5},
+                               {'squeeze_mode': 'bb_kc', 'sl_atr': 1.5}],
+        SessionBreakout.name: [{'session_end': 2, 'breakout_hour': 2, 'rr': 2.0, 'time_stop': 22},
+                               {'session_end': 2, 'breakout_hour': 3, 'rr': 2.0, 'time_stop': 21}],
+    }
+    if family in catalogue:
+        return [{'family': family, **point} for point in catalogue[family]]
     raise ValueError(f'Unknown research family: {family}')
+
+
+# ---------------------------------------------------------------------------
+# Catalogue template ports (2026-12-18). Every interpretation of catalogue
+# text that the docs leave open is flagged in the class docstring and covered
+# by tests in tests/test_backtest_templates.py.
+# ---------------------------------------------------------------------------
+
+def _pct_bracket(close, stop_pct, side):
+    """Percent-of-price hard stop + far no-op target (catalogue 'Default stop').
+    Long: stop below, target far above (1.5x close); short mirrored (0.5x)."""
+    if side == 'long':
+        return close * (1.0 - stop_pct / 100.0), close * 1.5
+    return close * (1.0 + stop_pct / 100.0), close * 0.5
+
+
+def _trade_allows(direction, trade):
+    return trade == 'both' or trade == direction
+
+
+class TripleEmaAlignment(Strategy):
+    """Catalogue 'Triple EMA Alignment (1h)': three EMAs stacked in order.
+    Interpretation: enter when the stack first forms, exit when it breaks;
+    percent stop as crash guard (docs give no exit rule)."""
+    name = 'triple_ema'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.fast = int(params.get('fast', 8))
+        self.mid = int(params.get('mid', 21))
+        self.slow = int(params.get('slow', 55))
+        self.stop_pct = float(params.get('stop_pct', 3.0))
+        self.trade = params.get('trade', 'both')
+        if not 0 < self.fast < self.mid < self.slow or self.stop_pct <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return self.slow + 10
+
+    def decide(self, i, indicator, position):
+        if i < 2:
+            return None
+        fast, mid, slow = indicator.ema(self.fast), indicator.ema(self.mid), indicator.ema(self.slow)
+        ordered_long = fast[i] > mid[i] > slow[i]
+        ordered_short = fast[i] < mid[i] < slow[i]
+        if position is not None:
+            if position.side == 'long' and not ordered_long:
+                return Decision('exit')
+            if position.side == 'short' and not ordered_short:
+                return Decision('exit')
+            return None
+        prev_long = fast[i - 1] > mid[i - 1] > slow[i - 1]
+        prev_short = fast[i - 1] < mid[i - 1] < slow[i - 1]
+        close = indicator.close(i)
+        if ordered_long and not prev_long and _trade_allows('long', self.trade):
+            return Decision('enter_long', *_pct_bracket(close, self.stop_pct, 'long'))
+        if ordered_short and not prev_short and _trade_allows('short', self.trade):
+            return Decision('enter_short', *_pct_bracket(close, self.stop_pct, 'short'))
+        return None
+
+
+class PsarFlip(Strategy):
+    """Catalogue 'Parabolic SAR (4h)': flip long/short when price crosses a PSAR
+    dot. Interpretation: flips are the PSAR direction changes; exit on the
+    opposite flip; percent stop as crash guard."""
+    name = 'psar_flip'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.step = float(params.get('step', 0.02))
+        self.max_af = float(params.get('max_af', 0.2))
+        self.stop_pct = float(params.get('stop_pct', 5.0))
+        self.trade = params.get('trade', 'both')
+        if self.stop_pct <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return 60
+
+    def decide(self, i, indicator, position):
+        if i < 2:
+            return None
+        _, direction = indicator.psar(self.step, self.max_af)
+        flipped = direction[i] != direction[i - 1]
+        close = indicator.close(i)
+        if position is not None:
+            if flipped and position.side == 'long' and direction[i] == -1:
+                return Decision('exit')
+            if flipped and position.side == 'short' and direction[i] == 1:
+                return Decision('exit')
+            return None
+        if flipped and direction[i] == 1 and _trade_allows('long', self.trade):
+            return Decision('enter_long', *_pct_bracket(close, self.stop_pct, 'long'))
+        if flipped and direction[i] == -1 and _trade_allows('short', self.trade):
+            return Decision('enter_short', *_pct_bracket(close, self.stop_pct, 'short'))
+        return None
+
+
+class IchimokuBreakout(Strategy):
+    """Catalogue 'Ichimoku Cloud Breakout (4h)': buy when price rises above the
+    cloud with Tenkan above Kijun. Interpretation: enter on close beyond the
+    plotted cloud with agreement; exit when close returns inside the cloud;
+    percent stop as crash guard."""
+    name = 'ichimoku_breakout'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.tenkan = int(params.get('tenkan', 9))
+        self.kijun = int(params.get('kijun', 26))
+        self.senkou = int(params.get('senkou', 52))
+        self.stop_pct = float(params.get('stop_pct', 5.0))
+        self.trade = params.get('trade', 'both')
+        if self.stop_pct <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return self.senkou + self.kijun + 10
+
+    def decide(self, i, indicator, position):
+        if i < 2:
+            return None
+        tenkan, kijun, span_a, span_b = indicator.ichimoku(self.tenkan, self.kijun, self.senkou)
+        if span_a[i] is None or span_b[i] is None:
+            return None
+        cloud_top = max(span_a[i], span_b[i])
+        cloud_bottom = min(span_a[i], span_b[i])
+        close = indicator.close(i)
+        if position is not None:
+            inside = cloud_bottom <= close <= cloud_top
+            if inside:
+                return Decision('exit')
+            return None
+        if tenkan[i] is None or kijun[i] is None:
+            return None
+        if close > cloud_top and tenkan[i] > kijun[i] and _trade_allows('long', self.trade):
+            return Decision('enter_long', *_pct_bracket(close, self.stop_pct, 'long'))
+        if close < cloud_bottom and tenkan[i] < kijun[i] and _trade_allows('short', self.trade):
+            return Decision('enter_short', *_pct_bracket(close, self.stop_pct, 'short'))
+        return None
+
+
+class HeikinAshiTrend(Strategy):
+    """Catalogue 'Heikin Ashi Trend (4h)': trade after `streak` same-colour HA
+    candles in a row. Interpretation: enter on the streak bar, exit on the first
+    opposite-colour HA candle; percent stop as crash guard."""
+    name = 'heikin_ashi'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.streak = int(params.get('streak', 3))
+        self.stop_pct = float(params.get('stop_pct', 4.0))
+        self.trade = params.get('trade', 'both')
+        if self.streak < 2 or self.stop_pct <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return 60
+
+    def decide(self, i, indicator, position):
+        if i < 1:
+            return None
+        ha = indicator.heikin_ashi()
+        green = [entry[3] > entry[0] for entry in ha]
+        close = indicator.close(i)
+        if position is not None:
+            if position.side == 'long' and not green[i]:
+                return Decision('exit')
+            if position.side == 'short' and green[i]:
+                return Decision('exit')
+            return None
+        run = 1
+        while run < self.streak and i - run >= 0 and green[i - run] == green[i]:
+            run += 1
+        if run < self.streak:
+            return None
+        if green[i] and _trade_allows('long', self.trade):
+            return Decision('enter_long', *_pct_bracket(close, self.stop_pct, 'long'))
+        if not green[i] and _trade_allows('short', self.trade):
+            return Decision('enter_short', *_pct_bracket(close, self.stop_pct, 'short'))
+        return None
+
+
+class AdxEmaCross(Strategy):
+    """Catalogue 'ADX Trend Filter (1h)': the EMA trend cross (9/21 defaults)
+    only when ADX(14) >= adx_min. Exit on the opposite cross."""
+    name = 'adx_ema_cross'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.fast = int(params.get('fast', 9))
+        self.slow = int(params.get('slow', 21))
+        self.adx_period = int(params.get('adx_period', 14))
+        self.adx_min = float(params.get('adx_min', 25.0))
+        self.stop_pct = float(params.get('stop_pct', 3.0))
+        self.trade = params.get('trade', 'both')
+        if not 0 < self.fast < self.slow or self.adx_min <= 0 or self.stop_pct <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return max(self.slow * 3, self.adx_period * 3)
+
+    def decide(self, i, indicator, position):
+        if i < 2:
+            return None
+        fast, slow = indicator.ema(self.fast), indicator.ema(self.slow)
+        crossed_up = fast[i - 1] <= slow[i - 1] < fast[i]
+        crossed_down = fast[i - 1] >= slow[i - 1] > fast[i]
+        close = indicator.close(i)
+        if position is not None:
+            if position.side == 'long' and crossed_down:
+                return Decision('exit')
+            if position.side == 'short' and crossed_up:
+                return Decision('exit')
+            return None
+        if indicator.adx(self.adx_period)[i] < self.adx_min:
+            return None
+        if crossed_up and _trade_allows('long', self.trade):
+            return Decision('enter_long', *_pct_bracket(close, self.stop_pct, 'long'))
+        if crossed_down and _trade_allows('short', self.trade):
+            return Decision('enter_short', *_pct_bracket(close, self.stop_pct, 'short'))
+        return None
+
+
+class KeltnerBreakout(Strategy):
+    """Catalogue 'Keltner Channel Breakout (1h)': trade closes outside the
+    EMA/ATR channel, exit when the close returns inside."""
+    name = 'keltner_breakout'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.ema_period = int(params.get('ema_period', 20))
+        self.atr_period = int(params.get('atr_period', 10))
+        self.mult = float(params.get('mult', 2.0))
+        self.stop_pct = float(params.get('stop_pct', 3.0))
+        self.trade = params.get('trade', 'both')
+        if self.mult <= 0 or self.stop_pct <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return max(self.ema_period, self.atr_period) * 3
+
+    def decide(self, i, indicator, position):
+        if i < 2:
+            return None
+        mid = indicator.ema(self.ema_period)[i]
+        band = self.mult * indicator.atr(self.atr_period)[i]
+        close = indicator.close(i)
+        if position is not None:
+            if position.side == 'long' and close <= mid + band:
+                return Decision('exit')
+            if position.side == 'short' and close >= mid - band:
+                return Decision('exit')
+            return None
+        if band <= 0:
+            return None
+        if close > mid + band and _trade_allows('long', self.trade):
+            return Decision('enter_long', *_pct_bracket(close, self.stop_pct, 'long'))
+        if close < mid - band and _trade_allows('short', self.trade):
+            return Decision('enter_short', *_pct_bracket(close, self.stop_pct, 'short'))
+        return None
+
+
+class AtrVolatilityBreakout(Strategy):
+    """Catalogue 'ATR Volatility Breakout (1h)': a bar moving more than
+    `mult` x ATR starts a leg; the exit is an ATR chandelier trail
+    (`trail` x ATR behind the best price) plus the percent stop."""
+    name = 'atr_volatility_breakout'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.atr_period = int(params.get('atr_period', 14))
+        self.mult = float(params.get('mult', 1.5))
+        self.trail = float(params.get('trail', 2.0))
+        self.stop_pct = float(params.get('stop_pct', 3.0))
+        self.trade = params.get('trade', 'both')
+        if self.mult <= 0 or self.trail <= 0 or self.stop_pct <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return self.atr_period * 3
+
+    def decide(self, i, indicator, position):
+        if i < 2:
+            return None
+        atr = indicator.atr(self.atr_period)[i - 1]
+        candle = indicator.candle(i)
+        close = indicator.close(i)
+        if position is not None:
+            trail_atr = indicator.atr(self.atr_period)[i]
+            if position.side == 'long':
+                best = max(indicator.candle(j).high for j in range(position.entry_index, i + 1))
+                if close < best - self.trail * trail_atr:
+                    return Decision('exit')
+            else:
+                best = min(indicator.candle(j).low for j in range(position.entry_index, i + 1))
+                if close > best + self.trail * trail_atr:
+                    return Decision('exit')
+            return None
+        if atr <= 0:
+            return None
+        move = candle.close - candle.open
+        if abs(move) > self.mult * atr:
+            if move > 0 and _trade_allows('long', self.trade):
+                return Decision('enter_long', *_pct_bracket(close, self.stop_pct, 'long'))
+            if move < 0 and _trade_allows('short', self.trade):
+                return Decision('enter_short', *_pct_bracket(close, self.stop_pct, 'short'))
+        return None
+
+
+class RsiReversal(Strategy):
+    """Catalogue 'RSI Reversal (1h)': buy RSI < 30 / sell RSI > 70, optional
+    'price turns' confirmation (RSI ticks back), exit through the 50 line."""
+    name = 'rsi_reversal'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.rsi_period = int(params.get('rsi_period', 14))
+        self.buy_level = float(params.get('buy_level', 30.0))
+        self.sell_level = float(params.get('sell_level', 70.0))
+        self.exit_level = float(params.get('exit_level', 50.0))
+        self.confirm = bool(int(params.get('confirm', 0)))
+        self.stop_pct = float(params.get('stop_pct', 3.0))
+        self.trade = params.get('trade', 'both')
+        if not 0 < self.buy_level < self.exit_level < self.sell_level < 100 or self.stop_pct <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return self.rsi_period * 3
+
+    def decide(self, i, indicator, position):
+        if i < 2:
+            return None
+        rsi = indicator.rsi(self.rsi_period)
+        close = indicator.close(i)
+        if position is not None:
+            if position.side == 'long' and rsi[i] >= self.exit_level:
+                return Decision('exit')
+            if position.side == 'short' and rsi[i] <= self.exit_level:
+                return Decision('exit')
+            return None
+        turned_up = rsi[i] > rsi[i - 1]
+        turned_down = rsi[i] < rsi[i - 1]
+        if rsi[i] < self.buy_level and (not self.confirm or turned_up) and _trade_allows('long', self.trade):
+            return Decision('enter_long', *_pct_bracket(close, self.stop_pct, 'long'))
+        if rsi[i] > self.sell_level and (not self.confirm or turned_down) and _trade_allows('short', self.trade):
+            return Decision('enter_short', *_pct_bracket(close, self.stop_pct, 'short'))
+        return None
+
+
+class BbMeanReversion(Strategy):
+    """Catalogue 'Bollinger Mean Reversion (15m)': short closes above the upper
+    band, buy closes below the lower band, exit at the middle average."""
+    name = 'bb_mean_reversion'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.period = int(params.get('period', 20))
+        self.mult = float(params.get('mult', 2.0))
+        self.stop_pct = float(params.get('stop_pct', 2.5))
+        self.trade = params.get('trade', 'both')
+        if self.period < 2 or self.mult <= 0 or self.stop_pct <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return self.period * 3
+
+    def decide(self, i, indicator, position):
+        if i < 1:
+            return None
+        upper, lower = indicator.bollinger(self.period, self.mult)
+        middle = indicator.sma(self.period)[i]
+        close = indicator.close(i)
+        if position is not None:
+            if position.side == 'long' and close >= middle:
+                return Decision('exit')
+            if position.side == 'short' and close <= middle:
+                return Decision('exit')
+            return None
+        if close < lower[i] and _trade_allows('long', self.trade):
+            return Decision('enter_long', *_pct_bracket(close, self.stop_pct, 'long'))
+        if close > upper[i] and _trade_allows('short', self.trade):
+            return Decision('enter_short', *_pct_bracket(close, self.stop_pct, 'short'))
+        return None
+
+
+class ZScoreReversion(Strategy):
+    """Catalogue 'Z-Score Reversion (1h)': fade |z| >= entry_z standard
+    deviations from the `lookback`-bar average, exit near the average."""
+    name = 'zscore_reversion'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.lookback = int(params.get('lookback', 50))
+        self.entry_z = float(params.get('entry_z', 2.0))
+        self.exit_z = float(params.get('exit_z', 0.25))
+        self.stop_pct = float(params.get('stop_pct', 3.0))
+        self.trade = params.get('trade', 'both')
+        if self.lookback < 2 or self.entry_z <= 0 or self.exit_z < 0 or self.stop_pct <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return self.lookback * 2
+
+    def decide(self, i, indicator, position):
+        if i < self.lookback:
+            return None
+        mean = indicator.sma(self.lookback)[i]
+        dev = indicator.stdev(self.lookback)[i]
+        if dev <= 0:
+            return None
+        z = (indicator.close(i) - mean) / dev
+        close = indicator.close(i)
+        if position is not None:
+            if position.side == 'long' and z <= self.exit_z:
+                return Decision('exit')
+            if position.side == 'short' and z >= -self.exit_z:
+                return Decision('exit')
+            return None
+        if z <= -self.entry_z and _trade_allows('long', self.trade):
+            return Decision('enter_long', *_pct_bracket(close, self.stop_pct, 'long'))
+        if z >= self.entry_z and _trade_allows('short', self.trade):
+            return Decision('enter_short', *_pct_bracket(close, self.stop_pct, 'short'))
+        return None
+
+
+class VwapReversion(Strategy):
+    """Catalogue 'VWAP Reversion (15m, crypto only)': fade stretches beyond
+    `threshold` fractional distance from rolling VWAP, exit at the VWAP.
+    Requires volume data (raises ValueError without it)."""
+    name = 'vwap_reversion'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.vwap_period = int(params.get('vwap_period', 96))
+        self.threshold = float(params.get('threshold', 0.005))
+        self.exit_dist = float(params.get('exit_dist', 0.0005))
+        self.stop_pct = float(params.get('stop_pct', 2.5))
+        self.trade = params.get('trade', 'both')
+        if self.vwap_period < 1 or self.threshold <= 0 or self.stop_pct <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return self.vwap_period * 2
+
+    def decide(self, i, indicator, position):
+        if i < 1:
+            return None
+        vwap = indicator.vwap(self.vwap_period)[i]
+        close = indicator.close(i)
+        deviation = (close - vwap) / vwap if vwap > 0 else 0.0
+        if position is not None:
+            if position.side == 'long' and deviation >= -self.exit_dist:
+                return Decision('exit')
+            if position.side == 'short' and deviation <= self.exit_dist:
+                return Decision('exit')
+            return None
+        if deviation <= -self.threshold and _trade_allows('long', self.trade):
+            return Decision('enter_long', *_pct_bracket(close, self.stop_pct, 'long'))
+        if deviation >= self.threshold and _trade_allows('short', self.trade):
+            return Decision('enter_short', *_pct_bracket(close, self.stop_pct, 'short'))
+        return None
+
+
+class CciMomentum(Strategy):
+    """Catalogue 'CCI Momentum (1h)': ride moves beyond +-`entry`, exit when
+    CCI returns to zero."""
+    name = 'cci_momentum'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.period = int(params.get('period', 20))
+        self.entry = float(params.get('entry', 100.0))
+        self.stop_pct = float(params.get('stop_pct', 3.0))
+        self.trade = params.get('trade', 'both')
+        if self.period < 1 or self.entry <= 0 or self.stop_pct <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return self.period * 3
+
+    def decide(self, i, indicator, position):
+        if i < 2:
+            return None
+        cci = indicator.cci(self.period)
+        close = indicator.close(i)
+        if position is not None:
+            if position.side == 'long' and cci[i - 1] > 0 >= cci[i]:
+                return Decision('exit')
+            if position.side == 'short' and cci[i - 1] < 0 <= cci[i]:
+                return Decision('exit')
+            return None
+        crossed_up = cci[i - 1] <= self.entry < cci[i]
+        crossed_down = cci[i - 1] >= -self.entry > cci[i]
+        if crossed_up and _trade_allows('long', self.trade):
+            return Decision('enter_long', *_pct_bracket(close, self.stop_pct, 'long'))
+        if crossed_down and _trade_allows('short', self.trade):
+            return Decision('enter_short', *_pct_bracket(close, self.stop_pct, 'short'))
+        return None
+
+
+class RocMomentum(Strategy):
+    """Catalogue 'ROC Momentum (1h)': smoothed rate-of-change turns through
+    zero; exit on the opposite turn."""
+    name = 'roc_momentum'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.period = int(params.get('period', 24))
+        self.smooth = int(params.get('smooth', 3))
+        self.stop_pct = float(params.get('stop_pct', 3.0))
+        self.trade = params.get('trade', 'both')
+        if self.period < 1 or self.smooth < 1 or self.stop_pct <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return (self.period + self.smooth) * 3
+
+    def decide(self, i, indicator, position):
+        if i < 2:
+            return None
+        roc = indicator.roc(self.period, self.smooth)
+        crossed_up = roc[i - 1] <= 0 < roc[i]
+        crossed_down = roc[i - 1] >= 0 > roc[i]
+        close = indicator.close(i)
+        if position is not None:
+            if position.side == 'long' and crossed_down:
+                return Decision('exit')
+            if position.side == 'short' and crossed_up:
+                return Decision('exit')
+            return None
+        if crossed_up and _trade_allows('long', self.trade):
+            return Decision('enter_long', *_pct_bracket(close, self.stop_pct, 'long'))
+        if crossed_down and _trade_allows('short', self.trade):
+            return Decision('enter_short', *_pct_bracket(close, self.stop_pct, 'short'))
+        return None
+
+
+class WilliamsPullback(Strategy):
+    """Catalogue 'Williams %R Pullback (1h)': in an uptrend (close > SMA50)
+    buy dips into oversold %R (< -80), mirrored in downtrends; exit at the
+    -50 midline."""
+    name = 'willr_pullback'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.r_period = int(params.get('r_period', 14))
+        self.trend = int(params.get('trend', 50))
+        self.oversold = float(params.get('oversold', -80.0))
+        self.overbought = float(params.get('overbought', -20.0))
+        self.stop_pct = float(params.get('stop_pct', 3.0))
+        self.trade = params.get('trade', 'both')
+        if not -100 < self.oversold < self.overbought < 0 or self.stop_pct <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return max(self.r_period, self.trend) * 3
+
+    def decide(self, i, indicator, position):
+        if i < 2:
+            return None
+        willr = indicator.williams_r(self.r_period)
+        sma = indicator.sma(self.trend)[i]
+        close = indicator.close(i)
+        if position is not None:
+            if position.side == 'long' and willr[i] >= -50:
+                return Decision('exit')
+            if position.side == 'short' and willr[i] <= -50:
+                return Decision('exit')
+            return None
+        if close > sma and willr[i] < self.oversold and _trade_allows('long', self.trade):
+            return Decision('enter_long', *_pct_bracket(close, self.stop_pct, 'long'))
+        if close < sma and willr[i] > self.overbought and _trade_allows('short', self.trade):
+            return Decision('enter_short', *_pct_bracket(close, self.stop_pct, 'short'))
+        return None
+
+
+class StochCrossover(Strategy):
+    """Catalogue 'Stochastic Crossover (1h)': %K/%D crosses only inside the
+    oversold (< zone) or overbought (> 100-zone) areas; exit at the 50 line."""
+    name = 'stoch_crossover'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.k_period = int(params.get('k_period', 14))
+        self.k_smooth = int(params.get('k_smooth', 3))
+        self.d_period = int(params.get('d_period', 3))
+        self.zone = float(params.get('zone', 20.0))
+        self.stop_pct = float(params.get('stop_pct', 2.5))
+        self.trade = params.get('trade', 'both')
+        if not 0 < self.zone < 50 or self.stop_pct <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return (self.k_period + self.d_period + self.k_smooth) * 3
+
+    def decide(self, i, indicator, position):
+        if i < 2:
+            return None
+        k, d = indicator.stochastic(self.k_period, self.k_smooth, self.d_period)
+        crossed_up = k[i - 1] <= d[i - 1] < k[i]
+        crossed_down = k[i - 1] >= d[i - 1] > k[i]
+        close = indicator.close(i)
+        if position is not None:
+            if position.side == 'long' and k[i] <= 50:
+                return Decision('exit')
+            if position.side == 'short' and k[i] >= 50:
+                return Decision('exit')
+            return None
+        if crossed_up and k[i] < self.zone and d[i] < self.zone and _trade_allows('long', self.trade):
+            return Decision('enter_long', *_pct_bracket(close, self.stop_pct, 'long'))
+        if crossed_down and k[i] > 100 - self.zone and d[i] > 100 - self.zone and _trade_allows('short', self.trade):
+            return Decision('enter_short', *_pct_bracket(close, self.stop_pct, 'short'))
+        return None
+
+
+class StochRsiReversal(Strategy):
+    """Catalogue 'Stoch RSI Reversal (1h)': stochastic of RSI; trades the %K/%D
+    turns at the extremes; exit at the 50 line."""
+    name = 'stoch_rsi'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.rsi_period = int(params.get('rsi_period', 14))
+        self.stoch_period = int(params.get('stoch_period', 14))
+        self.k_smooth = int(params.get('k_smooth', 3))
+        self.d_period = int(params.get('d_period', 3))
+        self.zone = float(params.get('zone', 20.0))
+        self.stop_pct = float(params.get('stop_pct', 2.5))
+        self.trade = params.get('trade', 'both')
+        if not 0 < self.zone < 50 or self.stop_pct <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return (self.rsi_period + self.stoch_period) * 3
+
+    def decide(self, i, indicator, position):
+        if i < 2:
+            return None
+        k, d = indicator.stoch_rsi(self.rsi_period, self.stoch_period, self.k_smooth, self.d_period)
+        crossed_up = k[i - 1] <= d[i - 1] < k[i]
+        crossed_down = k[i - 1] >= d[i - 1] > k[i]
+        close = indicator.close(i)
+        if position is not None:
+            if position.side == 'long' and k[i] >= 50:
+                return Decision('exit')
+            if position.side == 'short' and k[i] <= 50:
+                return Decision('exit')
+            return None
+        if crossed_up and k[i] < self.zone and _trade_allows('long', self.trade):
+            return Decision('enter_long', *_pct_bracket(close, self.stop_pct, 'long'))
+        if crossed_down and k[i] > 100 - self.zone and _trade_allows('short', self.trade):
+            return Decision('enter_short', *_pct_bracket(close, self.stop_pct, 'short'))
+        return None
+
+
+class LiquiditySweep(Strategy):
+    """Catalogue 'Liquidity Sweep Reversal (15m)': price pokes beyond the Asian
+    range (or prior day range) inside a killzone, then closes back - the sweep
+    is faded with the stop beyond the sweep and a 2R target.
+
+    Interpretation: levels from the UTC 00:00-07:00 Asian window (or prior UTC
+    day high/low per `range_mode`); killzones London 07:00-10:00 and NY
+    12:00-15:00 UTC (platform timestamps are UTC in our data). One sweep
+    decision per day."""
+    name = 'liquidity_sweep'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.range_mode = params.get('range_mode', 'asian')   # 'asian' | 'prevday'
+        self.asian_end = int(params.get('asian_end', 7))
+        self.rr = float(params.get('rr', 2.0))
+        self.stop_pct = float(params.get('stop_pct', 2.0))
+        self.trade = params.get('trade', 'both')
+        self._fired = set()
+        if self.range_mode not in ('asian', 'prevday') or self.rr <= 0 or self.stop_pct <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return 48
+
+    def indicators(self, candles):
+        self._fired = set()
+        return IndicatorFactory(candles)
+
+    def _levels(self, i, indicator):
+        bar = indicator.candle(i)
+        day = bar.time.date()
+        highs, lows = [], []
+        j = i - 1
+        while j >= 0:
+            candle = indicator.candle(j)
+            if self.range_mode == 'asian':
+                if candle.time.date() != day or candle.time.hour >= self.asian_end:
+                    break
+                highs.append(candle.high)
+                lows.append(candle.low)
+            else:
+                if candle.time.date() == day:
+                    j -= 1
+                    continue
+                break
+            j -= 1
+        if self.range_mode == 'prevday':
+            k = i - 1
+            highs, lows = [], []
+            while k >= 0 and indicator.candle(k).time.date() == day:
+                k -= 1
+            if k < 0:
+                return None
+            prev_day = indicator.candle(k).time.date()
+            while k >= 0 and indicator.candle(k).time.date() == prev_day:
+                highs.append(indicator.candle(k).high)
+                lows.append(indicator.candle(k).low)
+                k -= 1
+        if len(highs) < 1:
+            return None
+        return max(highs), min(lows)
+
+    def decide(self, i, indicator, position):
+        if i < 2 or position is not None:
+            return None
+        bar = indicator.candle(i)
+        day = bar.time.date()
+        in_kz = (7 <= bar.time.hour < 10) or (12 <= bar.time.hour < 15)
+        if not in_kz or day in self._fired:
+            return None
+        levels = self._levels(i, indicator)
+        if levels is None:
+            return None
+        high, low = levels
+        if high <= low:
+            return None
+        swept_high = bar.high > high and bar.close < high
+        swept_low = bar.low < low and bar.close > low
+        if swept_high and _trade_allows('short', self.trade):
+            self._fired.add(day)
+            stop = max(bar.high, high) + 0.1 * (high - low)   # just beyond the sweep
+            risk = stop - bar.close
+            return Decision('enter_short', stop, bar.close - self.rr * risk)
+        if swept_low and _trade_allows('long', self.trade):
+            self._fired.add(day)
+            stop = min(bar.low, low) - 0.1 * (high - low)
+            risk = bar.close - stop
+            return Decision('enter_long', stop, bar.close + self.rr * risk)
+        return None
+
+
+class FvgRetest(Strategy):
+    """Catalogue 'FVG Retest (15m)': a 1.5x displacement candle leaves a fair
+    value gap; up to `wait_bars` later the bot enters on the retest with a 2R
+    target. Interpretation: the FVG is the 3-candle imbalance (c3.low > c1.high
+    bullish / mirrored bearish) formed by the displacement candle; the stop is
+    the catalogue percent stop; the retest decision fills next open (engine
+    native). No window or slot restriction (that is Silver Bullet's)."""
+    name = 'fvg_retest'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.displacement = float(params.get('displacement', 1.5))
+        self.wait_bars = int(params.get('wait_bars', 20))
+        self.stop_pct = float(params.get('stop_pct', 2.0))
+        self.rr = float(params.get('rr', 2.0))
+        self.atr_period = int(params.get('atr_period', 14))
+        self.trade = params.get('trade', 'both')
+        self._active = None
+        if self.displacement <= 0 or self.wait_bars < 1 or self.stop_pct <= 0 or self.rr <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return max(30, self.atr_period * 2)
+
+    def indicators(self, candles):
+        self._active = None
+        return IndicatorFactory(candles)
+
+    def decide(self, i, indicator, position):
+        if i < 2 or position is not None:
+            return None
+        atr = indicator.atr(self.atr_period)[i]
+        if self._active is not None:
+            gap = self._active
+            if i - gap['formed'] > self.wait_bars:
+                self._active = None
+            else:
+                c = indicator.close(i)
+                low = indicator.candle(i).low
+                high = indicator.candle(i).high
+                if gap['direction'] == 'long' and low <= gap['level']:
+                    self._active = None
+                    stop = gap['level'] * (1.0 - self.stop_pct / 100.0)
+                    risk = gap['level'] - stop
+                    return Decision('enter_long', stop, gap['level'] + self.rr * risk)
+                if gap['direction'] == 'short' and high >= gap['level']:
+                    self._active = None
+                    stop = gap['level'] * (1.0 + self.stop_pct / 100.0)
+                    risk = stop - gap['level']
+                    return Decision('enter_short', stop, gap['level'] - self.rr * risk)
+        if atr <= 0 or i < 3:
+            return None
+        c1, c2, c3 = indicator.candle(i - 2), indicator.candle(i - 1), indicator.candle(i)
+        body = abs(c2.close - c2.open)
+        if body < self.displacement * atr:
+            return None
+        if c3.low > c1.high and _trade_allows('long', self.trade):
+            self._active = {'direction': 'long', 'level': c3.low, 'low': c1.high, 'high': c3.low,
+                            'formed': i}
+        elif c3.high < c1.low and _trade_allows('short', self.trade):
+            self._active = {'direction': 'short', 'level': c3.high, 'low': c3.high, 'high': c1.low,
+                            'formed': i}
+        return None
+
+
+class SweepStructureFvg(Strategy):
+    """Catalogue 'Sweep + Structure Shift + FVG (15m)': liquidity sweep, then a
+    break of recent market structure in the reversal direction, then entry on
+    the fair value gap created by that move.
+
+    Interpretation: sweeps use fractal swings (length `swing`); the structure
+    shift is the first close beyond the most recent confirmed swing point
+    against the sweep direction; the entry FVG is the displacement imbalance of
+    the break leg, retested within `wait_bars`; percent stop; 2R target."""
+    name = 'sweep_structure_fvg'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.swing = int(params.get('swing', 5))
+        self.displacement = float(params.get('displacement', 1.5))
+        self.wait_bars = int(params.get('wait_bars', 20))
+        self.stop_pct = float(params.get('stop_pct', 2.0))
+        self.rr = float(params.get('rr', 2.0))
+        self.atr_period = int(params.get('atr_period', 14))
+        self.trade = params.get('trade', 'both')
+        self._state = None
+        if self.swing < 2 or self.displacement <= 0 or self.wait_bars < 1 or self.stop_pct <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return max(30, self.swing * 2 + self.atr_period * 2)
+
+    def indicators(self, candles):
+        self._state = None
+        indicator = IndicatorFactory(candles)
+        self._swing_highs, self._swing_lows = _confirmed_swings(candles, self.swing)
+        return indicator
+
+    def decide(self, i, indicator, position):
+        if i < 2 or position is not None:
+            return None
+        atr = indicator.atr(self.atr_period)[i]
+        # pending FVG retest
+        if self._state is not None and self._state.get('gap') is not None:
+            gap = self._state['gap']
+            if i - gap['formed'] > self.wait_bars:
+                self._state = None
+            else:
+                low, high = indicator.candle(i).low, indicator.candle(i).high
+                if gap['direction'] == 'long' and low <= gap['level']:
+                    self._state = None
+                    stop = gap['level'] * (1.0 - self.stop_pct / 100.0)
+                    risk = gap['level'] - stop
+                    return Decision('enter_long', stop, gap['level'] + self.rr * risk)
+                if gap['direction'] == 'short' and high >= gap['level']:
+                    self._state = None
+                    stop = gap['level'] * (1.0 + self.stop_pct / 100.0)
+                    risk = stop - gap['level']
+                    return Decision('enter_short', stop, gap['level'] - self.rr * risk)
+        if atr <= 0:
+            return None
+        bar = indicator.candle(i)
+        # step 1: sweep of a confirmed swing
+        if self._state is None or 'swept' not in self._state:
+            for confirm, value in self._swing_lows:
+                if confirm < i and bar.low < value and bar.close > value:
+                    self._state = {'swept': 'low', 'at': i}
+                    break
+            if self._state is None or 'swept' not in self._state:
+                for confirm, value in self._swing_highs:
+                    if confirm < i and bar.high > value and bar.close < value:
+                        self._state = {'swept': 'high', 'at': i}
+                        break
+        # step 2: structure shift + step 3: FVG of the break leg
+        if self._state is not None and 'swept' in self._state and self._state.get('gap') is None:
+            if i - self._state['at'] > self.wait_bars:
+                self._state = None
+            elif i >= 3:
+                direction = 'long' if self._state['swept'] == 'low' else 'short'
+                reference = None
+                pool = self._swing_highs if direction == 'long' else self._swing_lows
+                for confirm, value in reversed(pool):     # most recent confirmed swing point
+                    if confirm <= self._state['at']:
+                        reference = value
+                        break
+                breaks = reference is not None and (
+                    bar.close > reference if direction == 'long' else bar.close < reference)
+                if breaks:
+                    c1, c2, c3 = indicator.candle(i - 2), indicator.candle(i - 1), bar
+                    body = abs(c2.close - c2.open)
+                    if body >= self.displacement * atr:
+                        if direction == 'long' and c3.low > c1.high and _trade_allows('long', self.trade):
+                            self._state = {'gap': {'direction': 'long', 'level': c3.low,
+                                                   'low': c1.high, 'high': c3.low, 'formed': i}}
+                        elif direction == 'short' and c3.high < c1.low and _trade_allows('short', self.trade):
+                            self._state = {'gap': {'direction': 'short', 'level': c3.high,
+                                                   'low': c3.high, 'high': c1.low, 'formed': i}}
+                    # break without a gap: keep the swept state - the break leg may
+                    # still produce the displacement FVG on the following bars
+        return None
+
+
+class CustomRulesExample(Strategy):
+    """Catalogue 'Custom Rules (1h)' default example: EMA 9/21 cross with RSI
+    above 50 for longs (below 50 for shorts). Exit on the opposite cross."""
+    name = 'custom_rules'
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.fast = int(params.get('fast', 9))
+        self.slow = int(params.get('slow', 21))
+        self.rsi_period = int(params.get('rsi_period', 14))
+        self.rsi_gate = float(params.get('rsi_gate', 50.0))
+        self.stop_pct = float(params.get('stop_pct', 3.0))
+        self.trade = params.get('trade', 'both')
+        if not 0 < self.fast < self.slow or self.stop_pct <= 0:
+            raise ValueError('Invalid strategy parameters')
+
+    def warmup(self):
+        return max(self.slow * 3, self.rsi_period * 3)
+
+    def decide(self, i, indicator, position):
+        if i < 2:
+            return None
+        fast, slow = indicator.ema(self.fast), indicator.ema(self.slow)
+        crossed_up = fast[i - 1] <= slow[i - 1] < fast[i]
+        crossed_down = fast[i - 1] >= slow[i - 1] > fast[i]
+        rsi = indicator.rsi(self.rsi_period)[i]
+        close = indicator.close(i)
+        if position is not None:
+            if position.side == 'long' and crossed_down:
+                return Decision('exit')
+            if position.side == 'short' and crossed_up:
+                return Decision('exit')
+            return None
+        if crossed_up and rsi > self.rsi_gate and _trade_allows('long', self.trade):
+            return Decision('enter_long', *_pct_bracket(close, self.stop_pct, 'long'))
+        if crossed_down and rsi < self.rsi_gate and _trade_allows('short', self.trade):
+            return Decision('enter_short', *_pct_bracket(close, self.stop_pct, 'short'))
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Multi-position templates (Grid Trader, DCA Accumulator). The engine is
+# single-position and has no limit-order type, so these two get faithful
+# standalone simulators producing Trade objects (pnl in basis points of
+# position notional - the catalogue quotes everything in %).
+# ---------------------------------------------------------------------------
+
+def _cost_bp(costs, entry, exit_):
+    spread = getattr(costs, 'spread', None)
+    if spread is None:  # PctCostModel
+        spread_pct = costs.spread_pct
+        slip_pct = costs.slippage_pct
+        commission_pct = costs.commission_pct
+        fill_entry = entry * (1 + spread_pct / 2 + slip_pct)
+        fill_exit = exit_ * (1 - spread_pct / 2 - slip_pct)
+        gross = (fill_exit - fill_entry) / entry * 1e4
+        fees = commission_pct * (fill_entry + fill_exit) / entry * 1e4
+        return gross - fees
+    slip = costs.slippage
+    commission = costs.commission_per_lot_round_turn
+    contract = costs.contract_size
+    gross = (exit_ - entry - spread - 2 * slip) / entry * 1e4
+    fees = commission / (entry * contract) * 1e4
+    return gross - fees
+
+
+def simulate_grid(candles, costs, *, anchor=None, step_pct=1.0, levels=5,
+                  tp_pct=1.0, stop_pct=10.0, start=0):
+    """Grid Trader: `levels` independent buy ladders `step_pct` apart below the
+    anchor price; each filled level sells `tp_pct` higher and re-arms. Per the
+    additive property of independent level books the total grid P&L is the sum
+    of these single-level trade streams (no netting between levels)."""
+    if not candles or levels < 1 or step_pct <= 0 or tp_pct <= 0 or stop_pct <= 0:
+        raise ValueError('Invalid grid parameters')
+    trades = []
+    base = anchor if anchor is not None else candles[start].close
+    for level in range(1, levels + 1):
+        entry_price = base * (1 - level * step_pct / 100.0)
+        target = entry_price * (1 + tp_pct / 100.0)
+        stop = entry_price * (1 - stop_pct / 100.0)
+        waiting, entry = True, None
+        for i in range(start, len(candles)):
+            candle = candles[i]
+            if waiting:
+                if candle.low <= entry_price:
+                    fill = entry_price if candle.open <= entry_price else candle.open
+                    entry = (i, fill)
+                    waiting = False
+                continue
+            entry_index, fill = entry
+            exit_price, reason = None, ''
+            if candle.open <= stop:
+                exit_price, reason = candle.open, 'stop'
+            elif candle.low <= stop:
+                exit_price, reason = stop, 'stop'
+            elif candle.open >= target:
+                exit_price, reason = candle.open, 'target'
+            elif candle.high >= target:
+                exit_price, reason = target, 'target'
+            if exit_price is not None:
+                trades.append(Trade(side='long', entry_time=candles[entry_index].time,
+                                    entry_mid=fill, entry_fill=fill, stop_loss=stop,
+                                    take_profit=target, exit_time=candle.time,
+                                    exit_mid=exit_price, exit_fill=exit_price,
+                                    exit_reason=reason, pnl=_cost_bp(costs, fill, exit_price),
+                                    entry_index=entry_index))
+                waiting, entry = True, None
+    return trades
+
+
+def simulate_dca(candles, costs, *, every_bars=24, dip_pct=2.0, max_tranches=5,
+                 tp_pct=2.0, stop_pct=20.0, start=0):
+    """DCA Accumulator: buy the base tranche at `start`, add equal tranches on
+    the schedule (`every_bars`) or `dip_pct` dips up to `max_tranches`; close
+    the whole stack up `tp_pct` or down `stop_pct` from the average entry.
+    Each completed stack emits one Trade (pnl in bp of total notional)."""
+    if not candles or every_bars < 1 or max_tranches < 1 or tp_pct <= 0 or stop_pct <= 0:
+        raise ValueError('Invalid DCA parameters')
+    trades = []
+    tranches, last_buy = [], None
+    i = start
+    while i < len(candles):
+        candle = candles[i]
+        price = candle.close
+        if not tranches:
+            tranches.append((i, price))
+            last_buy = i
+            i += 1
+            continue
+        avg = sum(p for _, p in tranches) / len(tranches)
+        if price >= avg * (1 + tp_pct / 100.0) or price <= avg * (1 - stop_pct / 100.0):
+            reason = 'target' if price >= avg * (1 + tp_pct / 100.0) else 'stop'
+            entry_index = tranches[0][0]
+            trades.append(Trade(side='long', entry_time=candles[entry_index].time,
+                                entry_mid=avg, entry_fill=avg,
+                                stop_loss=avg * (1 - stop_pct / 100.0),
+                                take_profit=avg * (1 + tp_pct / 100.0),
+                                exit_time=candle.time, exit_mid=price, exit_fill=price,
+                                exit_reason=reason,
+                                pnl=_cost_bp(costs, avg, price) * len(tranches),
+                                entry_index=entry_index))
+            tranches, last_buy = [], None
+            i += 1
+            continue
+        if len(tranches) < max_tranches:
+            scheduled = every_bars and i - last_buy >= every_bars
+            dipped = price <= tranches[-1][1] * (1 - dip_pct / 100.0)
+            if scheduled or dipped:
+                tranches.append((i, price))
+                last_buy = i
+        i += 1
+    return trades
